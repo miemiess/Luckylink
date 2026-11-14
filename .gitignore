@@ -1,0 +1,6 @@
+﻿**/build/
+**/managed_components/
+**/.espressif/
+**/.vscode/
+*.log
+sdkconfig.old
