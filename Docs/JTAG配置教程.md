@@ -35,14 +35,27 @@ Windows 10/11 一般会自动识别，设备管理器中出现：
 - `通用串行总线设备 → USB JTAG/serial debug unit`
 - `端口 (COM 和 LPT) → USB 串行设备 (COMx)`
 
-如果 OpenOCD 报 `LIBUSB_ERROR_NOT_SUPPORTED` / 找不到设备，需要安装 JTAG 驱动：
+如果设备管理器里两个设备都在，但 OpenOCD 报
+`libusb_open() failed with LIBUSB_ERROR_NOT_FOUND`（或 `LIBUSB_ERROR_NOT_SUPPORTED`）、
+`esp_usb_jtag: could not find or open device!`，说明 JTAG 接口的驱动注册不完整：
+Windows 自动装的 WinUSB 没有写入 `DeviceInterfaceGUIDs`，libusb 打不开它。
+本机实测就是这种情况，需要重装一次 JTAG 接口的驱动（需要管理员权限）：
+
+方式一：乐鑫官方驱动（在管理员 PowerShell 里执行）
 
 ```bash
-idf_tool.py install-drivers
+Invoke-WebRequest 'https://dl.espressif.com/dl/idf-env/idf-env.exe' -OutFile .\idf-env.exe; .\idf-env.exe driver install --espressif
 ```
 
-或使用 Zadig 把 `USB JTAG/serial debug unit (Interface 2)` 的驱动换为 **WinUSB**
-（**只换 Interface 2**，Interface 0 是 COM 口，保持默认）。
+方式二：Zadig（https://zadig.akeo.ie）
+
+1. Options → 勾选 **List All Devices**
+2. 下拉框选 `USB JTAG/serial debug unit (Interface 2)`
+3. 驱动选 **WinUSB**，点 **Replace Driver**
+
+> **只换 Interface 2**。Interface 0 是 COM 口，保持默认，换了串口就没了。
+
+装完后把 USB（JTAG）口的线拔插一次再试。
 
 ---
 
@@ -176,8 +189,9 @@ openocd -f board/esp32s3-builtin.cfg -c "program_esp build/NimBLE_GATT_Server.bi
 
 | 现象 | 原因 / 解决 |
 |------|-------------|
-| `Error: libusb_open() failed` / `LIBUSB_ERROR_NOT_SUPPORTED` | JTAG 驱动未装，见第 2 节 |
-| `Error: esp_usb_jtag: could not find or open device` | 没插 USB（JTAG）口，或插到了 USB_UART 口 |
+| `libusb_open() failed with LIBUSB_ERROR_NOT_FOUND` / `LIBUSB_ERROR_NOT_SUPPORTED` | JTAG 接口驱动注册不完整，按第 2 节重装驱动 |
+| `esp_usb_jtag: could not find or open device`，且设备管理器里没有 `USB JTAG/serial debug unit` | 没插 USB（JTAG）口，或线只能充电没有数据线 |
+| USB 口枚举成别的设备（PID 不是 `1001`），没有 JTAG 接口 | 板上运行的固件用 TinyUSB 占用了 USB；烧入不占用 USB 的固件，或按住 BOOT 再按 RESET 进下载模式 |
 | OpenOCD 提示 3333 端口被占用 | 之前的 OpenOCD 没退出，任务管理器结束 `openocd.exe` |
 | 调试中途自动断开 | 内置 JTAG 偶发不稳定（指南已说明），重启 OpenOCD；重新编译后再调试；要求高时改用 ESP-PROG |
 | 断点不命中 / 变量显示 `<optimized out>` | 确认优化等级为 Debug（`-Og`）；修改代码后需重新编译并重新下载 |
