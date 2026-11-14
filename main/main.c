@@ -9,6 +9,7 @@
 #include "gatt_svc.h"
 #include "heart_rate.h"
 #include "led.h"
+#include "lcd.h"
 
 /* Library function declarations */
 void ble_store_config_init(void);
@@ -96,6 +97,21 @@ static void led_blink_task(void *param) {
     vTaskDelete(NULL);
 }
 
+/* LCD boot screen: centered "Test success" plus a color check row.
+ * The three blocks must look red, green and blue from left to right. */
+static void lcd_show_boot_screen(void) {
+    lcd_clear(LCD_BLACK);
+    lcd_show_string((LCD_WIDTH - 12 * 16) / 2, (LCD_HEIGHT - 32) / 2,
+                    "Test success", 32, LCD_WHITE);
+
+    lcd_fill(60, 180, 99, 199, LCD_RED);
+    lcd_fill(140, 180, 179, 199, LCD_GREEN);
+    lcd_fill(220, 180, 259, 199, LCD_BLUE);
+    lcd_show_string(68, 204, "RED", 16, LCD_WHITE);
+    lcd_show_string(140, 204, "GREEN", 16, LCD_WHITE);
+    lcd_show_string(224, 204, "BLUE", 16, LCD_WHITE);
+}
+
 void app_main(void) {
     /* Local variables */
     BaseType_t rc = 0;
@@ -103,6 +119,14 @@ void app_main(void) {
 
     /* LED initialization */
     led_init();
+
+    /* Show the boot screen independently of BLE initialization. */
+    ret = lcd_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "LCD init failed: %s", esp_err_to_name(ret));
+    } else {
+        lcd_show_boot_screen();
+    }
 
     /* Start LED blink task first so it runs even if BLE init fails */
     rc = xTaskCreate(led_blink_task, "LED Blink", 2 * 1024, NULL, 3, NULL);
