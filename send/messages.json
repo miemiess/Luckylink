@@ -1,0 +1,41 @@
+{
+  "description": "LuckyLink 下行留言测试清单，按顺序发送。用法：python tools/luckylink_app.py --send-list send/messages.json",
+  "messages": [
+    {
+      "file": "01_beep_1s.wav",
+      "label": "提示音 1 秒",
+      "note": "最短的正常留言",
+      "seconds": 1.0
+    },
+    {
+      "file": "02_chime_3s.wav",
+      "label": "叮咚 3 秒",
+      "note": "上行音阶，听得出顺序",
+      "seconds": 3.0
+    },
+    {
+      "file": "03_melody_6s.wav",
+      "label": "小旋律 6 秒",
+      "note": "一段简单旋律",
+      "seconds": 6.0
+    },
+    {
+      "file": "04_sweep_10s.wav",
+      "label": "扫频 10 秒",
+      "note": "300 Hz 到 3 kHz，检查变速或断续",
+      "seconds": 10.0
+    },
+    {
+      "file": "05_short_0p4s.wav",
+      "label": "短音 0.4 秒",
+      "note": "接近 0.3 秒下限",
+      "seconds": 0.4
+    },
+    {
+      "file": "06_stereo_44k_1.6s.wav",
+      "label": "立体声 44.1kHz",
+      "note": "检查电脑端的重采样和混单声道",
+      "seconds": 1.6
+    }
+  ]
+}

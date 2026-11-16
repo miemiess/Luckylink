@@ -1,0 +1,101 @@
+#include "buttons.h"
+
+#include "board.h"
+#include "board_config.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+/* 连续 N 次采样都是新电平才算稳定：首次发现变化到确认之间正好是去抖时间 */
+#define DEBOUNCE_SAMPLES    (BOARD_BTN_DEBOUNCE_MS / BOARD_BTN_POLL_MS + 1)
+#define BUTTON_COUNT        3
+
+static const uint8_t BUTTON_MASKS[BUTTON_COUNT] = {
+    BOARD_BTN_HELLO, BOARD_BTN_VOICE, BOARD_BTN_PAIR,
+};
+
+static buttons_callback_t s_callback;
+static volatile uint8_t s_injected;
+
+static void buttons_task(void *arg)
+{
+    /* 以上电时的状态为起点：已经按住的键不会产生按下事件 */
+    uint8_t stable = board_buttons_read();
+    uint8_t change_count[BUTTON_COUNT] = {0};
+    int64_t change_time[BUTTON_COUNT] = {0};
+    int64_t pair_press_time = 0;
+    bool pair_reported = true;
+    int64_t voice_press_time = 0;
+    bool voice_armed = false;       /* 本次按下是有效的（不是上电前就按住的） */
+    bool voice_long = false;        /* 本次按下已判定为长按 */
+
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(BOARD_BTN_POLL_MS));
+        const uint8_t raw = board_buttons_read() | s_injected;
+        const int64_t now = esp_timer_get_time();
+
+        for (int i = 0; i < BUTTON_COUNT; ++i) {
+            const uint8_t mask = BUTTON_MASKS[i];
+            if (((raw ^ stable) & mask) == 0) {
+                change_count[i] = 0;
+                continue;
+            }
+            if (change_count[i] == 0) change_time[i] = now;
+            if (++change_count[i] < DEBOUNCE_SAMPLES) continue;
+
+            /* 新电平已稳定 30 ms */
+            change_count[i] = 0;
+            stable ^= mask;
+            const bool pressed = stable & mask;
+            if (mask == BOARD_BTN_HELLO) {
+                if (pressed) s_callback(BUTTON_EVT_HELLO_PRESS, change_time[i]);
+            } else if (mask == BOARD_BTN_VOICE) {
+                if (pressed) {
+                    voice_press_time = change_time[i];
+                    voice_armed = true;
+                    voice_long = false;
+                    s_callback(BUTTON_EVT_VOICE_DOWN, change_time[i]);
+                } else if (voice_armed) {
+                    voice_armed = false;
+                    s_callback(voice_long ? BUTTON_EVT_VOICE_RELEASE : BUTTON_EVT_VOICE_SHORT,
+                               change_time[i]);
+                }
+            } else {
+                pair_press_time = change_time[i];
+                pair_reported = !pressed;
+            }
+        }
+
+        /* 按键2按住达到阈值：判定为长按 */
+        if (voice_armed && !voice_long &&
+            now - voice_press_time >= (int64_t)BOARD_BTN_LONG_PRESS_MS * 1000) {
+            voice_long = true;
+            s_callback(BUTTON_EVT_VOICE_LONG, now);
+        }
+
+        if (!pair_reported &&
+            now - pair_press_time >= (int64_t)BOARD_BTN_PAIR_HOLD_MS * 1000) {
+            pair_reported = true;
+            s_callback(BUTTON_EVT_PAIR_HOLD, now);
+        }
+    }
+}
+
+esp_err_t buttons_init(buttons_callback_t callback)
+{
+    if (!callback) return ESP_ERR_INVALID_ARG;
+    s_callback = callback;
+    if (xTaskCreate(buttons_task, "buttons", 3072, NULL, 6, NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
+}
+
+void buttons_inject(uint8_t mask, bool pressed)
+{
+    if (pressed) {
+        s_injected |= mask;
+    } else {
+        s_injected &= (uint8_t)~mask;
+    }
+}

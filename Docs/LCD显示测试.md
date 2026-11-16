@@ -1,4 +1,4 @@
-﻿# LCD 显示测试
+# LCD 驱动说明
 
 参考 `1，标准例程-IDF(v5.3.x)/10_spilcd`，适配该例程默认的 2.4 寸 ST7789 SPI LCD（320×240 横屏）。1.3 寸屏需要另行设置 240×240 分辨率和显示偏移。
 
@@ -10,15 +10,15 @@
 | XL9555 地址 | 0x20 |
 | LCD RESET / 背光 | XL9555 P12 / P13，高电平有效 |
 
-程序启动后在黑底上居中显示白色 `Test success`，下方有红、绿、蓝三个色块和对应的文字标签，用来核对颜色是否正确；随后启动原有 LED 闪烁和 BLE 心率演示。LCD 初始化失败会记录日志，继续初始化 BLE。此文字表示显示测试内容，不代表对硬件执行了读回自检。
+LCD 现在用作 LuckyLink 演示的状态界面（见 README）：右上角的小圆点模拟产品的中央 RGB 灯，上半屏显示连接、主状态、电量、问候和录音片段，下半屏滚动显示调试日志。LCD 由 `board_init()` 初始化，失败只记录日志，其余功能照常运行。早期的 `Test success` 启动画面已经移除。
 
-在 ESP-IDF 环境中运行 `idf.py build`，再运行 `idf.py -p COM5 flash monitor`。屏幕需接到开发板对应 SPI LCD 接口；SPI2 总线由本显示测试独占使用，不应同时配置 SPI 灯带。
+在 ESP-IDF 环境中运行 `idf.py build`，再运行 `idf.py -p COM5 flash monitor`。屏幕需接到开发板对应 SPI LCD 接口；SPI2 总线由 LCD 独占使用。I2C 总线和 XL9555 由 `components/board/board.c` 统一管理，LCD 的复位和背光通过它控制。
 
-`main/include/lcd_font.h` 的 ASCII 字库（12 / 16 / 24 / 32 四种字号）摘自上述厂商例程，保留原作者版权说明。驱动使用分块绘制，并等待每块 DMA 传输结束后再复用缓冲区。
+`components/board/include/lcd_font.h` 的 ASCII 字库（12 / 16 / 24 / 32 四种字号）摘自上述厂商例程，保留原作者版权说明。驱动使用分块绘制，并等待每块 DMA 传输结束后再复用缓冲区。
 
 ## 驱动接口
 
-接口声明和说明在 `main/include/lcd.h`。先调用一次 `lcd_init()`，之后可以在任意任务里调用其余函数。
+接口声明和说明在 `components/board/include/lcd.h`，引脚定义在 `board_config.h`。`board_init()` 会调用 `lcd_init()`，之后可以在任意任务里调用其余函数。
 
 | 分类 | 函数 |
 | --- | --- |
@@ -29,10 +29,9 @@
 示例：
 
 ```c
-lcd_init();
 lcd_clear(LCD_BLACK);
 lcd_show_string(10, 10, "Heart rate", 24, LCD_WHITE);
-lcd_printf(10, 40, 32, LCD_RED, "%3d bpm", get_heart_rate());
+lcd_printf(10, 40, 32, LCD_RED, "%3d bpm", 72);
 lcd_draw_rectangle(5, 5, 314, 80, LCD_GRAY);
 ```
 

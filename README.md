@@ -1,386 +1,175 @@
-# Luckylink
+# LuckyLink 开发板功能演示
 
-创新设计课设。当前为 DNESP32S3（ESP32-S3）开发板 Demo 程序版本。
+创新设计课设。本工程在正点原子 DNESP32S3（ESP32-S3）开发板上实现
+[LuckyLink 开发规范 v0.2](Docs/LuckyLink开发规范-v0.2.md) 的功能（协议版本 2），用于功能展示：
 
-当前目录就是工程与 Git 工作目录，源码位于 main/，硬件资料位于 Docs/。在 ESP-IDF 5.5.6 环境中执行 idf.py build，然后使用 idf.py -p COM端口 flash monitor 烧录。心率数据为模拟数据。
+- 上行（挂坠→APP）：按键1打招呼（HELLO）；按键2长按录音、红灯亮，松开后保存并通过 BLE 分包上传；
+- 下行（APP→挂坠）：APP 打招呼时圆点黄色闪烁；APP 录的留言下发到挂坠收件箱，
+  按键2短按依次播放，没有未播放的留言时重播最近一条；
+- BLE：配对绑定、断线重连、命令应答、上下行分包、CRC 校验、超时重传、断点续传；
+- 状态指示（LCD 右上角圆点模拟 RGB 灯）和电池电压上报；没有连接时问候和录音先保存，重连后补传。
 
-以下保留原始 NimBLE 示例说明。
+> 当前版本：已完成可在 DNESP32S3 开发板上直接运行的 Demo，包含协议 2、上下行语音传输及电脑端演示工具。
+> 开发环境：ESP-IDF v5.5.6；演示操作见下文。
 
-| Supported Targets | ESP32 | ESP32-C2 | ESP32-C3 | ESP32-C5 | ESP32-C6 | ESP32-C61 | ESP32-H2 | ESP32-S3 |
-| ----------------- | ----- | -------- | -------- | -------- | -------- | --------- | -------- | -------- |
+## 硬件映射
 
-# NimBLE GATT Server Example
+最终产品的 PCB 和开发板不同，所有差异都集中在 `components/board/`，引脚只在
+[board_config.h](components/board/include/board_config.h) 里定义。
 
-## Overview
+| 产品功能（规范第 3 节） | 开发板上的实现 |
+|---|---|
+| 按键1 HELLO（SW5 / GPIO17） | KEY0（XL9555 P17，I2C 轮询读取） |
+| 按键2 VOICE：短按播放、长按 600 ms 录音（SW4 / GPIO18） | KEY1（XL9555 P16） |
+| 配对入口（BOOT 按住 5 秒） | 板载 BOOT 键（IO0），同产品 |
+| 红色录音灯（LED3 / GPIO48，高有效） | 板载红色 LED（IO1，低有效） |
+| 中央 RGB 灯（WS2812 / GPIO47） | 板上没有：在 LCD 右上角画一个小圆点模拟，颜色和闪烁逻辑与产品相同 |
+| 电池采样（GPIO1，100k/100k 分压） | 板上没有电池：读电位器 RV1（IO8 / ADC1_CH7），按 1:2 分压换算成"电池电压" |
+| I2S 麦克风 ICS-43434（GPIO4/5/6） | 板载 ES8388 编解码器和咪头（I2S0：MCLK IO3、BCLK IO46、WS IO9、DIN IO14） |
+| 喇叭 MAX98357A（GPIO7/15/16） | 板载 ES8388 DAC + 喇叭（I2S0 DOUT IO10，功放使能 XL9555 P02 低有效），与录音共用 I2S0 全双工 |
+| 4MB Flash、无 PSRAM | 板子是 16MB Flash + 8MB PSRAM，但分区表按 4MB 布局，代码不使用 PSRAM |
 
-This example is extended from NimBLE Connection Example, and further introduces
+使用电位器模拟电池前，把 **P3 的跳线帽接到 1-2 脚**（ADC 位置）。转动 RV1：
+约 3.75 V 以上为正常，3.65 V 以下为低电量，3.40 V 以下为严重低电量（此时拒绝录音）。
+读数不在 2.5～4.5 V 范围内时按"未知"处理，不影响其他功能。
 
-1. How to implement a GATT server using GATT services table
-2. How to handle characteristic access requests
-    1. Write access demonstrated by LED control
-    2. Read and indicate access demonstrated by heart rate measurement(mocked)
+LCD 上半屏显示设备名、连接状态、主状态、电量、待确认的问候数、录音片段和收件箱（接收/播放进度）；下半屏是调试信息区，
+实时滚动显示各模块的日志（和串口日志同源，警告黄色、错误红色）。这些只用于演示和调试。
 
-To test this demo, install *nRF Connect for Mobile* on your phone. 
+## 编译与烧录
 
-Please refer to [BLE Introduction](https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/ble/get-started/ble-introduction.html#:~:text=%E4%BE%8B%E7%A8%8B%E5%AE%9E%E8%B7%B5)
-for detailed example introduction and code explanation.
+在 ESP-IDF v5.5.6 环境中：
 
-## Try It Yourself
-
-### Set Target
-
-Before project configuration and build, be sure to set the correct chip target using:
-
-``` shell
-idf.py set-target <chip_name>
+```bash
+idf.py build
 ```
 
-For example, if you're using ESP32, then input
-
-``` Shell
-idf.py set-target esp32
+```bash
+idf.py -p COM5 flash monitor
 ```
 
-### Build and Flash
+分区表见 [partitions.csv](partitions.csv)：应用 1.5MiB、录音分区 1MiB、收件箱 1.375MiB（约 45 秒留言），
+合计在 4MB 以内，没有 OTA。第一次上电会擦除整个录音分区，大约需要几秒，期间长按录音会被拒绝（BUSY）。
 
-Run the following command to build, flash and monitor the project.
+**从 v0.1 固件升级时**分区布局变了，要先清掉 NVS 再烧录（设备 ID 和绑定会重置，电脑上的旧配对也要删除）：
 
-``` Shell
-idf.py -p <PORT> flash monitor
+```bash
+python -m esptool --chip esp32s3 -p COM6 erase_region 0x9000 0x6000
+idf.py -p COM6 flash
 ```
 
-For example, if the corresponding serial port is `/dev/ttyACM0`, then it goes
+## 电脑端"APP"
 
-``` Shell
-idf.py -p /dev/ttyACM0 flash monitor
+还没有手机 APP，用 [tools/luckylink_app.py](tools/luckylink_app.py) 在电脑上充当 APP（需要电脑有蓝牙）。
+它依赖 `bleak`，ESP-IDF 自带的 Python 环境里已经装好，所以要在 ESP-IDF 终端里运行：
+
+```bash
+python tools/luckylink_app.py
 ```
 
-(To exit the serial monitor, type ``Ctrl-]``.)
+收到的问候记录和录音（WAV）保存在 `received/<设备ID>/`。常用参数：
 
-See the [Getting Started Guide](https://idf.espressif.com/) for full steps to configure and use ESP-IDF to build projects.
+| 参数 | 作用 |
+|---|---|
+| `--play` | 收到语音后自动播放 |
+| `--window N` | 上传窗口包数 1..8，默认 8 |
+| `--drop-every N` | 故障注入：上下行每 N 个音频包丢 1 个，用来观察超时重传 |
+| `--app-hello` | 连接后向挂坠打招呼（圆点黄色闪烁 30 秒） |
+| `--send 文件.wav` | 把 16 位 PCM WAV 作为留言下发（自动转 16 kHz 单声道，可重复） |
+| `--send-tone 3000` | 下发一段 3 秒测试音留言（可重复） |
+| `--send-list send/messages.json` | 按清单依次下发 [send/](send/) 里的测试音频（由 `tools/make_test_audio.py` 生成） |
+| `--play-mode on/off` | 设置挂坠按键2短按播放开关 |
+| `--delete-played` | 删除挂坠上已播放的留言 |
+| `--unpair` | 删除电脑上保存的配对信息（设备恢复出厂后需要） |
+| `--selftest` | 只用规范第 12 节的报文样例自检编解码 |
 
-## Code Explained
+## 演示步骤
 
-### Overview
+1. 上电。LCD 显示 `BLE: ADV (no owner)`，圆点每 5 秒蓝色闪一下（未连接）。
+2. **首次绑定**：按住 BOOT 键 5 秒，LCD 显示 `PAIRING 60s`、圆点青色快闪；60 秒内运行电脑端脚本。
+   绑定成功后显示 `BLE: READY`，圆点熄灭。之后重连不需要再按 BOOT。
+3. **上行打招呼**：按一下 KEY0，电脑端显示“向你打个招呼”，确认后圆点绿色亮 300 ms。
+4. **上行录音**：按住 KEY1 超过 0.6 秒，红色 LED 亮起后说话；松开后红灯灭，圆点蓝色呼吸表示正在上传，
+   电脑端收齐校验后保存 WAV。
+5. **下行打招呼**：`python tools/luckylink_app.py --app-hello`，圆点黄色闪烁 30 秒，按任一键提前结束。
+6. **下行留言**：`python tools/luckylink_app.py --send-tone 2000 --send-tone 3000`（或 `--send 文件.wav`），
+   电脑端显示发送进度，挂坠圆点蓝色呼吸；保存后圆点每 5 秒紫色闪一下（有未播放留言）。
+7. **播放**：短按 KEY1（0.6 秒内松开），喇叭播放第一条，圆点白色常亮；再短按播放下一条；
+   全部播完后短按重播最后一条。播放中长按 KEY1 会停止播放并开始录音。
+8. 关掉电脑端脚本，按几次 KEY0、录一段音、短按播放留言；重新运行脚本后，问候和录音补传，
+   收件箱显示留言已播放。
+9. 上传或下发途中关掉脚本再重新运行，从已确认的位置续传。
+10. 转动 RV1，观察 LCD 和电脑端状态里的电池电压与分级。
 
-1. Initialization
-    1. Initialize LED, NVS flash, NimBLE host stack, GAP service
-    2. Initialize GATT service and add services to registration queue
-    3. Configure NimBLE host stack and start NimBLE host task thread, GATT services will be registered automatically when NimBLE host stack started
-    4. Start heart rate update task thread
-2. Wait for NimBLE host stack to sync with BLE controller, and start advertising; wait for connection event to come
-3. After connection established, wait for GATT characteristics access events to come
-    1. On write LED event, turn on or off the LED accordingly
-    2. On read heart rate event, send out current heart rate measurement value
-    3. On indicate heart rate event, enable heart rate indication
+其他行为：录音不足 0.3 秒会被丢弃（TOO_SHORT）；按住超过 30 秒自动停止；
+有片段没传完时再长按录音会被拒绝（BUSY，圆点红色短闪 3 次）；挂坠有录音待上传时，下行留言要等上传完成；
+收件箱为空或短按播放关闭时，短按只让圆点白色闪一下。
 
-### Entry Point
+### 串口调试命令
 
-In this example, we call GATT `gatt_svr_init` function to initialize GATT server in `app_main` before NimBLE host configuration. This is a custom function defined in `gatt_svc.c`, and basically we just call GATT service initialization API and add services to registration queue.
+串口（115200）里输入命令加回车，可以在不按键的情况下触发操作，走的是和真实按键相同的路径：
 
-And there's another code added in `nimble_host_config_init`, which is 
+| 命令 | 作用 |
+|---|---|
+| `hello` | 模拟按一下按键1 |
+| `short` | 模拟短按按键2（播放） |
+| `rec 3000` | 模拟长按按键2 录音 3 秒（实际按住 3.6 秒） |
+| `press` / `release` | 模拟按下 / 松开按键2 |
+| `tone 2000` | 不经过蓝牙，直接在收件箱生成一条 2 秒的测试提示音留言 |
+| `inbox` | 打印收件箱内容 |
+| `pair` | 打开配对窗口（等同长按 BOOT 5 秒） |
+| `status` | 打印当前状态 |
+| `reset` | 恢复出厂：清空问候、录音、留言和绑定 |
 
-``` C
-static void nimble_host_config_init(void) {
-    ...
+## 目录
 
-    ble_hs_cfg.gatts_register_cb = gatt_svr_register_cb;
-
-    ...
-}
+```text
+main/                 入口、LCD 状态界面、串口调试命令（后两者只用于开发板）
+components/
+  board/              引脚定义、XL9555、LCD 驱动、按键/录音灯/RGB 灯的板级实现
+  audio_hw/           ES8388 + I2S0 全双工，录音和播放共用（开发板专用）
+  buttons/            去抖，按键2短按/长按判定
+  app_controller/     唯一的业务状态拥有者
+  ble_service/        GAP、GATT、配对绑定和授权
+  protocol/           协议 v1 的纯编解码、CRC32、报文样例自检
+  event_store/        HELLO 事件的持久化队列
+  recorder/           ES8388 + I2S 采集，录音生命周期
+  clip_store/         录音片段存储、索引、CRC、提交和回收
+  audio_transfer/     上行分包、窗口、ACK、超时重传
+  inbox_store/        下行留言收件箱：块分配、索引、CRC、播放状态、回收
+  rx_transfer/        下行分包接收、RX_ACK、续传
+  player/             留言播放
+  indicators/         录音灯和 RGB 灯效果
+  battery/            ADC 采样、滤波、分级
+tools/luckylink_app.py  电脑端演示程序
+Docs/                 开发规范和开发板资料
 ```
 
-That is GATT server register callback function. In this case it will only print out some registration information when services, characteristics or descriptors are registered.
+## 与规范的差异和本工程的设计决定
 
-Then, after NimBLE host task thread is created, we'll create another task defined in `heart_rate_task` to update heart rate measurement mock value and send indication if enabled.
+规范要求把假设写进 README，以下几项是本工程自己定的：
 
-### GAP Service Updates
+- **录音存储不是文件系统**：片段顺序写入独立的 Flash 分区，索引（ID、长度、CRC、状态）存 NVS。
+  这样写入速度可预期，擦除放在片段交付之后，不占按下到开始采集的时间。
+  规范里"写 `.partial`、完成后提交索引、掉电清理未完成片段、只保留一个片段、保留 8 条提交墓碑"的语义都保留。
+- **按键读取方式**：开发板的按键接在 IO 扩展芯片上，改为 10 ms 轮询，而不是 GPIO 中断；去抖规则不变。
+- **重新绑定**：配对窗口内第一个完成绑定的手机成为所有者，并替换原来的所有者。
+  窗口之外配对的陌生手机会被删除绑定并断开；连接后 30 秒内没有完成授权也会被断开。
+- **配对窗口的灯效**：规范没有定义，本工程用青色快闪。
+- **收件箱存储**：按 64 KiB 块分配（一条留言的块不要求连续），块在写入前才擦除，
+  接收中留言的已确认偏移单独存 NVS，掉电后可续传。
+- **开发板的录音和播放共用 ES8388 与 I2S0**：按下 KEY1 的瞬间先停止播放，避免长按录音录进喇叭声。
+- **电脑端留言 ID**：用秒级时间戳，保证单调递增；开发板 `tone` 命令生成的测试留言用小 ID。
+- **拒绝操作的提示**：BUSY、NO_SPACE、LOW_BATTERY、TOO_SHORT 等统一用"红色短闪 3 次"，并发 ERROR 事件给 APP。
+- **上传窗口**：实现为滑动窗口，未确认的数据最多 `window` 个包；相同或陈旧的 ACK 不触发重发，
+  丢包靠 2 秒超时从最后确认的位置重发。
+- **音频订阅**：NimBLE 不能拒绝 CCCD 写入，改为"未授权的连接收不到任何通知，CONTROL 写入被拒绝"。
+- **电池采样周期**：规范是空闲时 30 秒，演示时缩短为 2 秒（`BOARD_BAT_SAMPLE_PERIOD_MS`）。
+- **ES8388 的增益和启动丢弃时长**（+24 dB、自动电平控制、丢弃 60 ms）取自厂商例程，还没有按实际录音效果调整。
 
-`gap_event_handler` is updated with LED control removed, and more event handling branches, when compared to NimBLE Connection Example, including
+规范中没有实现的部分：低功耗策略，以及手机 APP 和后端。
 
-- `BLE_GAP_EVENT_ADV_COMPLETE` - Advertising complete event
-- `BLE_GAP_EVENT_NOTIFY_TX` - Notificate event
-- `BLE_GAP_EVENT_SUBSCRIBE` - Subscribe event
-- `BLE_GAP_EVENT_MTU` - MTU update event
+## 其他文档
 
-`BLE_GAP_EVENT_ADV_COMPLETE` and `BLE_GAP_EVENT_MTU` events are actually not involved in this example, but we still put them down there for reference. `BLE_GAP_EVENT_NOTIFY_TX` and `BLE_GAP_EVENT_SUBSCRIBE` events will be discussed in the next section.
-
-### GATT Services Table
-
-GATT services are defined in `ble_gatt_svc_def` struct array, with a variable name `gatt_svr_svcs` in this demo. We'll call it as the GATT services table in the following content.
-
-``` C
-/* Heart rate service */
-static const ble_uuid16_t heart_rate_svc_uuid = BLE_UUID16_INIT(0x180D);
-
-static uint8_t heart_rate_chr_val[2] = {0};
-static uint16_t heart_rate_chr_val_handle;
-static const ble_uuid16_t heart_rate_chr_uuid = BLE_UUID16_INIT(0x2A37);
-
-static uint16_t heart_rate_chr_conn_handle = 0;
-static bool heart_rate_chr_conn_handle_inited = false;
-static bool heart_rate_ind_status = false;
-
-/* Automation IO service */
-static const ble_uuid16_t auto_io_svc_uuid = BLE_UUID16_INIT(0x1815);
-static uint16_t led_chr_val_handle;
-static const ble_uuid128_t led_chr_uuid =
-    BLE_UUID128_INIT(0x23, 0xd1, 0xbc, 0xea, 0x5f, 0x78, 0x23, 0x15, 0xde, 0xef,
-                     0x12, 0x12, 0x25, 0x15, 0x00, 0x00);
-
-/* GATT services table */
-static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
-    /* Heart rate service */
-    {.type = BLE_GATT_SVC_TYPE_PRIMARY,
-     .uuid = &heart_rate_svc_uuid.u,
-     .characteristics =
-         (struct ble_gatt_chr_def[]){
-             {/* Heart rate characteristic */
-              .uuid = &heart_rate_chr_uuid.u,
-              .access_cb = heart_rate_chr_access,
-              .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_INDICATE,
-              .val_handle = &heart_rate_chr_val_handle},
-             {
-                 0, /* No more characteristics in this service. */
-             }}},
-
-    /* Automation IO service */
-    {
-        .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = &auto_io_svc_uuid.u,
-        .characteristics =
-            (struct ble_gatt_chr_def[]){/* LED characteristic */
-                                        {.uuid = &led_chr_uuid.u,
-                                         .access_cb = led_chr_access,
-                                         .flags = BLE_GATT_CHR_F_WRITE,
-                                         .val_handle = &led_chr_val_handle},
-                                        {0}},
-    },
-    
-    {
-        0, /* No more services. */
-    },
-};
-```
-
-In this table, there are two GATT primary services defined
-
-- Heart rate service with a UUID of `0x180D`
-- Automation IO service with a UUID of `0x1815`
-
-#### Automation IO Service
-
-Under automation IO service, there's a LED characteristic, with a vendor-specific UUID and write only permission.
-
-The characteristic is binded with `led_chr_access` callback function, in which the write access event is captured. The LED will be turned on or off according to the write value, quite straight-forward.
-
-``` C
-static int led_chr_access(uint16_t conn_handle, uint16_t attr_handle,
-                          struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    /* Handle access events */
-    /* Note: LED characteristic is write only */
-    switch (ctxt->op) {
-
-    /* Write characteristic event */
-    case BLE_GATT_ACCESS_OP_WRITE_CHR:
-        /* Verify connection handle */
-        if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-            ESP_LOGI(TAG, "characteristic write; conn_handle=%d attr_handle=%d",
-                     conn_handle, attr_handle);
-        } else {
-            ESP_LOGI(TAG,
-                     "characteristic write by nimble stack; attr_handle=%d",
-                     attr_handle);
-        }
-
-        /* Verify attribute handle */
-        if (attr_handle == led_chr_val_handle) {
-            /* Verify access buffer length */
-            if (ctxt->om->om_len == 1) {
-                /* Turn the LED on or off according to the operation bit */
-                if (ctxt->om->om_data[0]) {
-                    led_on();
-                    ESP_LOGI(TAG, "led turned on!");
-                } else {
-                    led_off();
-                    ESP_LOGI(TAG, "led turned off!");
-                }
-            } else {
-                goto error;
-            }
-            return 0;
-        }
-        goto error;
-
-    /* Unknown event */
-    default:
-        goto error;
-    }
-
-error:
-    ESP_LOGE(TAG,
-             "unexpected access operation to led characteristic, opcode: %d",
-             ctxt->op);
-    return BLE_ATT_ERR_UNLIKELY;
-}
-```
-
-#### Heart Rate Service
-
-Under heart rate service, there's a heart rate measurement characteristic, with a UUID of `0x2A37` and read + indicate access permission.
-
-The characteristic is binded with `heart_rate_chr_access` callback function, in which the read access event is captured. It should be mentioned that in SIG definition, heart rate measurement is a multi-byte data structure, with the first byte indicating the flags
-
-- Bit 0: Heart rate value type
-    - 0: Heart rate value is `uint8_t` type
-    - 1: Heart rate value is `uint16_t` type
-- Bit 1: Sensor contact status
-- Bit 2: Sensor contact supported
-- Bit 3: Energy expended status
-- Bit 4: RR-interval status
-- Bit 5-7: Reserved
-
-and the rest of bytes are data fields. In this case, we use `uint8_t` type and disable other features, making the characteristic value a 2-byte array. So when characteristic read event arrives, we'll get the latest heart rate value and send it back to peer device.
-
-``` C
-static int heart_rate_chr_access(uint16_t conn_handle, uint16_t attr_handle,
-                                 struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    /* Local variables */
-    int rc;
-
-    /* Handle access events */
-    /* Note: Heart rate characteristic is read only */
-    switch (ctxt->op) {
-
-    /* Read characteristic event */
-    case BLE_GATT_ACCESS_OP_READ_CHR:
-        /* Verify connection handle */
-        if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-            ESP_LOGI(TAG, "characteristic read; conn_handle=%d attr_handle=%d",
-                     conn_handle, attr_handle);
-        } else {
-            ESP_LOGI(TAG, "characteristic read by nimble stack; attr_handle=%d",
-                     attr_handle);
-        }
-
-        /* Verify attribute handle */
-        if (attr_handle == heart_rate_chr_val_handle) {
-            /* Update access buffer value */
-            heart_rate_chr_val[1] = get_heart_rate();
-            rc = os_mbuf_append(ctxt->om, &heart_rate_chr_val,
-                                sizeof(heart_rate_chr_val));
-            return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-        }
-        goto error;
-
-    /* Unknown event */
-    default:
-        goto error;
-    }
-
-error:
-    ESP_LOGE(
-        TAG,
-        "unexpected access operation to heart rate characteristic, opcode: %d",
-        ctxt->op);
-    return BLE_ATT_ERR_UNLIKELY;
-}
-```
-
-Indicate access, however, is a bit more complicated. As mentioned in *GAP Service Updates*, we'll handle another 2 events namely `BLE_GAP_EVENT_NOTIFY_TX` and `BLE_GAP_EVENT_SUBSCRIBE` in `gap_event_handler`. In this case, if peer device wants to enable heart rate measurement indication, it will send a subscribe request to the local device, and the request will be captured as a subscribe event in `gap_event_handler`. But from the perspective of software layering, the event should be handled in GATT server, so we just pass the event to GATT server by calling `gatt_svr_subscribe_cb`, as demonstrated in the demo
-
-``` C
-static int gap_event_handler(struct ble_gap_event *event, void *arg) {
-    ...
-
-    /* Subscribe event */
-    case BLE_GAP_EVENT_SUBSCRIBE:
-        /* Print subscription info to log */
-        ESP_LOGI(TAG,
-                    "subscribe event; conn_handle=%d attr_handle=%d "
-                    "reason=%d prevn=%d curn=%d previ=%d curi=%d",
-                    event->subscribe.conn_handle, event->subscribe.attr_handle,
-                    event->subscribe.reason, event->subscribe.prev_notify,
-                    event->subscribe.cur_notify, event->subscribe.prev_indicate,
-                    event->subscribe.cur_indicate);
-
-        /* GATT subscribe event callback */
-        gatt_svr_subscribe_cb(event);
-        return rc;
-    
-    ...
-}
-```
-
-Then we'll check connection handle and attribute handle, if the attribute handle matches `heart_rate_chr_val_chandle`, `heart_rate_chr_conn_handle` and `heart_rate_ind_status` will be updated together. 
-
-``` C
-void gatt_svr_subscribe_cb(struct ble_gap_event *event) {
-    /* Check connection handle */
-    if (event->subscribe.conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-        ESP_LOGI(TAG, "subscribe event; conn_handle=%d attr_handle=%d",
-                 event->subscribe.conn_handle, event->subscribe.attr_handle);
-    } else {
-        ESP_LOGI(TAG, "subscribe by nimble stack; attr_handle=%d",
-                 event->subscribe.attr_handle);
-    }
-
-    /* Check attribute handle */
-    if (event->subscribe.attr_handle == heart_rate_chr_val_handle) {
-        /* Update heart rate subscription status */
-        heart_rate_chr_conn_handle = event->subscribe.conn_handle;
-        heart_rate_chr_conn_handle_inited = true;
-        heart_rate_ind_status = event->subscribe.cur_indicate;
-    }
-}
-```
-
-Notice that heart rate measurement incation is handled in `heart_rate_task` by calling `send_heart_rate_indication` function periodically. Actually, this function will check heart rate indication status and send indication accordingly. In this way, heart rate indication is implemented.
-
-``` C
-void send_heart_rate_indication(void) {
-    if (heart_rate_ind_status && heart_rate_chr_conn_handle_inited) {
-        ble_gatts_indicate(heart_rate_chr_conn_handle,
-                           heart_rate_chr_val_handle);
-        ESP_LOGI(TAG, "heart rate indication sent!");
-    }
-}
-
-static void heart_rate_task(void *param) {
-    /* Task entry log */
-    ESP_LOGI(TAG, "heart rate task has been started!");
-
-    /* Loop forever */
-    while (1) {
-        /* Update heart rate value every 1 second */
-        update_heart_rate();
-        ESP_LOGI(TAG, "heart rate updated to %d", get_heart_rate());
-
-        /* Send heart rate indication if enabled */
-        send_heart_rate_indication();
-
-        /* Sleep */
-        vTaskDelay(HEART_RATE_TASK_PERIOD);
-    }
-
-    /* Clean up at exit */
-    vTaskDelete(NULL);
-}
-```
-
-## Observation
-
-If everything goes well, you should be able to see 4 services when connected to ESP32, including
-
-- Generic Access
-- Generic Attribute
-- Heart Rate
-- Automation IO
-
-Click on Automation IO Service, you should be able to see LED characteristic. Click on upload button, you should be able to write `ON` or `OFF` value. Send it to the device, LED will be turned on or off following your instruction.
-
-Click on Heart Rate Service, you should be able to see Heart Rate Measurement characteristic. Click on download button, you should be able to see the latest heart rate measurement mock value, and it should be consistent with what is shown on serial output. Click on subscribe button, you should be able to see the heart rate measurement mock value updated every second.
-
-## Troubleshooting
-
-For any technical queries, please file an [issue](https://github.com/espressif/esp-idf/issues) on GitHub. We will get back to you soon.
+- [JTAG 配置教程](Docs/JTAG配置教程.md)
+- [LCD 驱动说明](Docs/LCD显示测试.md)

@@ -185,7 +185,7 @@ Info : [esp32s3.cpu1] Examination succeed
      （等价于在 settings.json 里设置 `"idf.flashType": "JTAG"`，当前工程默认是 `UART`）
 3. 点击 **Full Clean（垃圾桶）** → **Build Project（圆柱）**。
 4. 点击 **Flash Device（闪电）**，VS Code 提示是否启动 OpenOCD，选择 **是**。
-5. 右下角提示 `Flash Done` 即下载成功，板上红灯开始 1 s 闪烁。
+5. 右下角提示 `Flash Done` 即下载成功，LCD 显示 LuckyLink 状态界面。
 
 命令行等价方式（在 ESP-IDF 终端里，工程目录下）：
 
@@ -215,7 +215,7 @@ openocd -f board/esp32s3-builtin.cfg -c "program_esp build/NimBLE_GATT_Server.bi
 1. 先按第 4 节 **用 JTAG 下载一次程序**（指南提示：不先用 JTAG 下载，调试可能失败）。
 2. 确认 OpenOCD 正在运行（状态栏 `[OpenOCD Server]` 显示运行中，
    或命令面板执行 `ESP-IDF: OpenOCD Manager` → Start）。
-3. 在代码中打断点，例如 [main/main.c](../main/main.c) 中 `led_blink_task` 的 `led_on();` 一行。
+3. 在代码中打断点，例如 [app_controller.c](../components/app_controller/app_controller.c) 中 `handle_hello_press` 的第一行，按一下 KEY0 就会停住。
 4. 左侧 **运行与调试（Ctrl+Shift+D）** → 选择 `GDB (ESP32-S3 USB JTAG)` → **F5**。
 5. 程序复位后停在入口，按 **F5 继续**，即会停在断点处。
 

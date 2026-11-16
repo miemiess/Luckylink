@@ -1,0 +1,522 @@
+#include "ble_service.h"
+
+#include <stdio.h>
+#include <string.h>
+#include "board_config.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "host/ble_hs.h"
+#include "host/ble_store.h"
+#include "host/ble_uuid.h"
+#include "host/util/util.h"
+#include "ll_protocol.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "nvs.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
+
+/* b7e1000N-6c75-4c6b-9a21-4c75636b794c，NimBLE 要求按小端字节序填写 */
+#define LL_UUID128(n)                                                               \
+    BLE_UUID128_INIT(0x4c, 0x79, 0x6b, 0x63, 0x75, 0x4c, 0x21, 0x9a, 0x6b, 0x4c, 0x75, \
+                     0x6c, (n), 0x00, 0xe1, 0xb7)
+
+#define NVS_NAMESPACE           "ll_ble"
+#define KEY_DEVICE_ID           "device_id"
+#define KEY_OWNER               "owner"
+
+/* 连接后这么久还没有完成授权就断开，避免陌生设备占住唯一的连接 */
+#define UNAUTHORIZED_TIMEOUT_S  30
+
+static const char *TAG = "ble_service";
+
+static const ble_uuid128_t s_service_uuid = LL_UUID128(0x00);
+static const ble_uuid128_t s_control_uuid = LL_UUID128(0x01);
+static const ble_uuid128_t s_event_uuid = LL_UUID128(0x02);
+static const ble_uuid128_t s_audio_uuid = LL_UUID128(0x03);
+static const ble_uuid128_t s_info_uuid = LL_UUID128(0x04);
+static const ble_uuid128_t s_rx_audio_uuid = LL_UUID128(0x05);
+
+static ble_service_callbacks_t s_callbacks;
+static char s_fw_version[16];
+static uint32_t s_inbox_capacity;
+static char s_name[20];
+static uint8_t s_device_id[BLE_SERVICE_DEVICE_ID_LEN];
+static nvs_handle_t s_nvs;
+
+static uint8_t s_own_addr_type;
+static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
+static volatile bool s_authorized;
+static volatile bool s_event_subscribed;
+static volatile bool s_audio_subscribed;
+static uint16_t s_event_handle;
+static uint16_t s_audio_handle;
+
+static ble_addr_t s_owner;
+static volatile bool s_has_owner;
+static volatile uint32_t s_pairing_deadline_s;  /* uptime 秒，0 表示窗口关闭 */
+static volatile uint32_t s_connect_time_s;
+
+void ble_store_config_init(void);
+
+static int gap_event(struct ble_gap_event *event, void *arg);
+
+static uint32_t uptime_s(void)
+{
+    return (uint32_t)(esp_timer_get_time() / 1000000);
+}
+
+static bool pairing_window_open(void)
+{
+    const uint32_t deadline = s_pairing_deadline_s;
+    return deadline != 0 && uptime_s() < deadline;
+}
+
+static void notify_link_changed(void)
+{
+    if (s_callbacks.on_link_changed) s_callbacks.on_link_changed();
+}
+
+/* ---------------- GATT ---------------- */
+
+static int control_access(uint16_t conn_handle, uint16_t attr_handle,
+                          struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
+    /* 长度不对直接回 ATT 错误，不去读越界的数据 */
+    if (OS_MBUF_PKTLEN(ctxt->om) != LL_FRAME_LEN) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    if (conn_handle != s_conn || !s_authorized) return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+
+    uint8_t frame[LL_FRAME_LEN];
+    if (ble_hs_mbuf_to_flat(ctxt->om, frame, sizeof(frame), NULL) != 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (!s_callbacks.on_control || !s_callbacks.on_control(frame)) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return 0;
+}
+
+/* 下行留言数据：Write Without Response，可靠性由 RX_ACK 保证 */
+static int rx_audio_access(uint16_t conn_handle, uint16_t attr_handle,
+                           struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
+    const uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+    if (len < LL_AUDIO_HEADER_LEN + 2 || len > LL_NOTIFY_MAX_LEN) {
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    if (conn_handle != s_conn || !s_authorized) return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
+
+    uint8_t packet[LL_NOTIFY_MAX_LEN];
+    if (ble_hs_mbuf_to_flat(ctxt->om, packet, sizeof(packet), NULL) != 0) {
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (!s_callbacks.on_rx_audio || !s_callbacks.on_rx_audio(packet, len)) {
+        return BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return 0;
+}
+
+static int info_access(uint16_t conn_handle, uint16_t attr_handle,
+                       struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
+
+    char id_hex[BLE_SERVICE_DEVICE_ID_LEN * 2 + 1];
+    for (int i = 0; i < BLE_SERVICE_DEVICE_ID_LEN; ++i) {
+        snprintf(&id_hex[i * 2], 3, "%02x", s_device_id[i]);
+    }
+    char json[400];
+    const int len = snprintf(
+        json, sizeof(json),
+        "{\"protocol\":%d,\"device_id\":\"%s\",\"fw\":\"%s\",\"hw\":\"%s\","
+        "\"audio\":{\"codec\":%d,\"rate\":%d,\"channels\":1,\"bits\":16,\"max_ms\":%d},"
+        "\"charging\":\"unknown\",\"rx_audio\":true,"
+        "\"inbox\":{\"capacity_bytes\":%lu,\"max_msgs\":%d,\"max_ms\":%d}}",
+        LL_PROTOCOL_VERSION, id_hex, s_fw_version, BOARD_HW_NAME, LL_AUDIO_CODEC_PCM16,
+        LL_AUDIO_SAMPLE_RATE, LL_AUDIO_MAX_MS, (unsigned long)s_inbox_capacity,
+        BLE_SERVICE_INBOX_MAX_MSGS, LL_AUDIO_MAX_MS);
+    if (len <= 0 || len >= (int)sizeof(json)) return BLE_ATT_ERR_UNLIKELY;
+    return os_mbuf_append(ctxt->om, json, (uint16_t)len) == 0 ? 0
+                                                              : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+/* EVENT / AUDIO 只有通知，没有可读写的值 */
+static int notify_only_access(uint16_t conn_handle, uint16_t attr_handle,
+                              struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    return BLE_ATT_ERR_READ_NOT_PERMITTED;
+}
+
+static const struct ble_gatt_svc_def s_services[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = &s_service_uuid.u,
+        .characteristics =
+            (struct ble_gatt_chr_def[]){
+                {
+                    .uuid = &s_control_uuid.u,
+                    .access_cb = control_access,
+                    .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+                },
+                {
+                    .uuid = &s_event_uuid.u,
+                    .access_cb = notify_only_access,
+                    .flags = BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_event_handle,
+                },
+                {
+                    .uuid = &s_audio_uuid.u,
+                    .access_cb = notify_only_access,
+                    .flags = BLE_GATT_CHR_F_NOTIFY,
+                    .val_handle = &s_audio_handle,
+                },
+                {
+                    .uuid = &s_info_uuid.u,
+                    .access_cb = info_access,
+                    .flags = BLE_GATT_CHR_F_READ,
+                },
+                {
+                    .uuid = &s_rx_audio_uuid.u,
+                    .access_cb = rx_audio_access,
+                    .flags = BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE |
+                             BLE_GATT_CHR_F_WRITE_ENC,
+                },
+                {0},
+            },
+    },
+    {0},
+};
+
+/* ---------------- GAP ---------------- */
+
+static void start_advertising(void)
+{
+    /* 只支持一个连接：已连接时不广播，断开后再恢复 */
+    if (s_conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_adv_active()) return;
+
+    /* 广播包：flags + 128 位服务 UUID；名称放扫描响应，避免超过 31 字节 */
+    struct ble_hs_adv_fields fields = {0};
+    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+    fields.uuids128 = &s_service_uuid;
+    fields.num_uuids128 = 1;
+    fields.uuids128_is_complete = 1;
+    int rc = ble_gap_adv_set_fields(&fields);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "set adv fields failed: %d", rc);
+        return;
+    }
+
+    struct ble_hs_adv_fields response = {0};
+    response.name = (const uint8_t *)s_name;
+    response.name_len = (uint8_t)strlen(s_name);
+    response.name_is_complete = 1;
+    rc = ble_gap_adv_rsp_set_fields(&response);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "set scan response failed: %d", rc);
+        return;
+    }
+
+    struct ble_gap_adv_params params = {0};
+    params.conn_mode = BLE_GAP_CONN_MODE_UND;
+    params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    params.itvl_min = BLE_GAP_ADV_ITVL_MS(100);
+    params.itvl_max = BLE_GAP_ADV_ITVL_MS(150);
+    rc = ble_gap_adv_start(s_own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        ESP_LOGE(TAG, "start advertising failed: %d", rc);
+    }
+}
+
+static void save_owner(void)
+{
+    esp_err_t ret = nvs_set_blob(s_nvs, KEY_OWNER, &s_owner, sizeof(s_owner));
+    if (ret == ESP_OK) ret = nvs_commit(s_nvs);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "save owner failed: %s", esp_err_to_name(ret));
+}
+
+/* 链路加密完成后判断对端是否有权使用业务功能 */
+static void check_authorization(uint16_t conn_handle)
+{
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(conn_handle, &desc) != 0 || !desc.sec_state.encrypted) return;
+
+    const bool is_owner = s_has_owner && ble_addr_cmp(&desc.peer_id_addr, &s_owner) == 0;
+    if (desc.sec_state.bonded && is_owner) {
+        ESP_LOGI(TAG, "owner reconnected");
+    } else if (desc.sec_state.bonded && pairing_window_open()) {
+        /* 配对窗口内的第一个新绑定成为所有者，旧所有者的绑定作废 */
+        if (s_has_owner) ble_store_util_delete_peer(&s_owner);
+        s_owner = desc.peer_id_addr;
+        s_has_owner = true;
+        save_owner();
+        s_pairing_deadline_s = 0;
+        ESP_LOGI(TAG, "new owner bonded");
+    } else {
+        ESP_LOGW(TAG, "unauthorized peer, disconnecting");
+        if (!is_owner) ble_store_util_delete_peer(&desc.peer_id_addr);
+        ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        return;
+    }
+    s_authorized = true;
+    ESP_LOGI(TAG, "link encrypted, peer authorized");
+
+    /* 请求较短的连接间隔以加快上传；手机可以拒绝，协议不依赖它 */
+    struct ble_gap_upd_params params = {
+        .itvl_min = 12,             /* 15 ms */
+        .itvl_max = 24,             /* 30 ms */
+        .latency = 0,
+        .supervision_timeout = 400, /* 4 s */
+    };
+    ble_gap_update_params(conn_handle, &params);
+    notify_link_changed();
+}
+
+static int gap_event(struct ble_gap_event *event, void *arg)
+{
+    struct ble_gap_conn_desc desc;
+
+    switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT:
+        if (event->connect.status == 0) {
+            s_authorized = false;
+            s_event_subscribed = false;
+            s_audio_subscribed = false;
+            s_connect_time_s = uptime_s();
+            s_conn = event->connect.conn_handle;
+            ESP_LOGI(TAG, "connected");
+            /* 建议 MTU 247；实际以协商结果为准，兼容 MTU 23 */
+            ble_gattc_exchange_mtu(event->connect.conn_handle, NULL, NULL);
+        } else {
+            ESP_LOGW(TAG, "connect failed, status %d", event->connect.status);
+            start_advertising();
+        }
+        notify_link_changed();
+        break;
+
+    case BLE_GAP_EVENT_DISCONNECT:
+        ESP_LOGI(TAG, "disconnected, reason %d", event->disconnect.reason);
+        s_conn = BLE_HS_CONN_HANDLE_NONE;
+        s_authorized = false;
+        s_event_subscribed = false;
+        s_audio_subscribed = false;
+        start_advertising();
+        notify_link_changed();
+        break;
+
+    case BLE_GAP_EVENT_ADV_COMPLETE:
+        ESP_LOGI(TAG, "advertising stopped, reason %d", event->adv_complete.reason);
+        start_advertising();
+        break;
+
+    case BLE_GAP_EVENT_ENC_CHANGE:
+        if (event->enc_change.status == 0) {
+            check_authorization(event->enc_change.conn_handle);
+        } else {
+            ESP_LOGW(TAG, "encryption failed, status %d", event->enc_change.status);
+        }
+        break;
+
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+        /* 对端丢了绑定信息想重新配对：只有配对窗口打开时才允许 */
+        if (!pairing_window_open()) return BLE_GAP_REPEAT_PAIRING_IGNORE;
+        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+        }
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
+
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        if (event->subscribe.attr_handle == s_event_handle) {
+            s_event_subscribed = event->subscribe.cur_notify;
+        } else if (event->subscribe.attr_handle == s_audio_handle) {
+            s_audio_subscribed = event->subscribe.cur_notify;
+        }
+        ESP_LOGI(TAG, "notify subscriptions: event=%d audio=%d", s_event_subscribed,
+                 s_audio_subscribed);
+        notify_link_changed();
+        break;
+
+    case BLE_GAP_EVENT_MTU:
+        ESP_LOGI(TAG, "MTU %d", event->mtu.value);
+        notify_link_changed();
+        break;
+
+    default:
+        break;
+    }
+    return 0;
+}
+
+static void on_reset(int reason)
+{
+    ESP_LOGW(TAG, "NimBLE reset, reason %d", reason);
+}
+
+static void on_sync(void)
+{
+    int rc = ble_hs_util_ensure_addr(0);
+    if (rc == 0) rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "no usable address: %d", rc);
+        return;
+    }
+    start_advertising();
+    ESP_LOGI(TAG, "advertising as %s", s_name);
+}
+
+static void host_task(void *arg)
+{
+    nimble_port_run();
+    nimble_port_freertos_deinit();
+}
+
+/* ---------------- 对外接口 ---------------- */
+
+static esp_err_t load_identity(void)
+{
+    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs);
+    if (ret != ESP_OK) return ret;
+
+    /* 128 位设备标识：首次上电随机生成并持久化，之后不变 */
+    size_t size = sizeof(s_device_id);
+    ret = nvs_get_blob(s_nvs, KEY_DEVICE_ID, s_device_id, &size);
+    if (ret != ESP_OK || size != sizeof(s_device_id)) {
+        esp_fill_random(s_device_id, sizeof(s_device_id));
+        ret = nvs_set_blob(s_nvs, KEY_DEVICE_ID, s_device_id, sizeof(s_device_id));
+        if (ret == ESP_OK) ret = nvs_commit(s_nvs);
+        if (ret != ESP_OK) return ret;
+    }
+    snprintf(s_name, sizeof(s_name), "LuckyLink-%02X%02X",
+             s_device_id[BLE_SERVICE_DEVICE_ID_LEN - 2],
+             s_device_id[BLE_SERVICE_DEVICE_ID_LEN - 1]);
+
+    size = sizeof(s_owner);
+    ret = nvs_get_blob(s_nvs, KEY_OWNER, &s_owner, &size);
+    s_has_owner = (ret == ESP_OK && size == sizeof(s_owner));
+    return ESP_OK;
+}
+
+esp_err_t ble_service_init(const ble_service_callbacks_t *callbacks, const char *fw_version,
+                           uint32_t inbox_capacity)
+{
+    if (!callbacks) return ESP_ERR_INVALID_ARG;
+    s_callbacks = *callbacks;
+    s_inbox_capacity = inbox_capacity;
+    snprintf(s_fw_version, sizeof(s_fw_version), "%s", fw_version ? fw_version : "0");
+
+    esp_err_t ret = load_identity();
+    if (ret != ESP_OK) return ret;
+
+    ret = nimble_port_init();
+    if (ret != ESP_OK) return ret;
+
+    ble_hs_cfg.reset_cb = on_reset;
+    ble_hs_cfg.sync_cb = on_sync;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+
+    /* LE Secure Connections，Just Works，绑定。没有 MITM 认证 */
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+
+    ble_svc_gap_init();
+    ble_svc_gatt_init();
+    int rc = ble_gatts_count_cfg(s_services);
+    if (rc == 0) rc = ble_gatts_add_svcs(s_services);
+    if (rc == 0) rc = ble_svc_gap_device_name_set(s_name);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "GATT setup failed: %d", rc);
+        return ESP_FAIL;
+    }
+    ble_store_config_init();
+
+    nimble_port_freertos_init(host_task);
+    return ESP_OK;
+}
+
+void ble_service_get_state(ble_link_state_t *out)
+{
+    const uint16_t conn = s_conn;
+    out->connected = conn != BLE_HS_CONN_HANDLE_NONE;
+    out->authorized = out->connected && s_authorized;
+    out->event_subscribed = out->connected && s_event_subscribed;
+    out->audio_subscribed = out->connected && s_audio_subscribed;
+    out->has_owner = s_has_owner;
+    out->mtu = out->connected ? ble_att_mtu(conn) : 0;
+    if (out->mtu == 0) out->mtu = 23;
+    const uint32_t deadline = s_pairing_deadline_s;
+    const uint32_t now = uptime_s();
+    out->pairing_remaining_s = (deadline != 0 && now < deadline) ? (uint16_t)(deadline - now) : 0;
+}
+
+const char *ble_service_device_name(void)
+{
+    return s_name;
+}
+
+const uint8_t *ble_service_device_id(void)
+{
+    return s_device_id;
+}
+
+static bool notify(uint16_t attr_handle, bool subscribed, const uint8_t *data, size_t len)
+{
+    const uint16_t conn = s_conn;
+    if (conn == BLE_HS_CONN_HANDLE_NONE || !s_authorized || !subscribed) return false;
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(data, (uint16_t)len);
+    if (!om) return false;      /* 发送缓冲已满，调用者稍后重试 */
+    return ble_gatts_notify_custom(conn, attr_handle, om) == 0;
+}
+
+bool ble_service_notify_event(const uint8_t *data, size_t len)
+{
+    return notify(s_event_handle, s_event_subscribed, data, len);
+}
+
+bool ble_service_notify_audio(const uint8_t *data, size_t len)
+{
+    return notify(s_audio_handle, s_audio_subscribed, data, len);
+}
+
+void ble_service_open_pairing_window(uint16_t seconds)
+{
+    s_pairing_deadline_s = uptime_s() + seconds;
+    ESP_LOGI(TAG, "pairing window open for %u s", seconds);
+    notify_link_changed();
+}
+
+void ble_service_tick(void)
+{
+    const uint32_t now = uptime_s();
+    const uint32_t deadline = s_pairing_deadline_s;
+    if (deadline != 0 && now >= deadline) {
+        s_pairing_deadline_s = 0;
+        ESP_LOGI(TAG, "pairing window closed");
+        notify_link_changed();
+    }
+    const uint16_t conn = s_conn;
+    if (conn != BLE_HS_CONN_HANDLE_NONE && !s_authorized &&
+        now - s_connect_time_s >= UNAUTHORIZED_TIMEOUT_S) {
+        ESP_LOGW(TAG, "peer not authorized in time, disconnecting");
+        s_connect_time_s = now;     /* 避免在断开完成前重复发起 */
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+}
+
+void ble_service_unbind(void)
+{
+    s_has_owner = false;
+    nvs_erase_key(s_nvs, KEY_OWNER);
+    nvs_commit(s_nvs);
+    ble_store_clear();
+    const uint16_t conn = s_conn;
+    if (conn != BLE_HS_CONN_HANDLE_NONE) {
+        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    ESP_LOGI(TAG, "owner and bonds removed");
+}

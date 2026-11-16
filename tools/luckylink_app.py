@@ -1,0 +1,857 @@
+#!/usr/bin/env python3
+"""LuckyLink 电脑端演示程序：在还没有手机 APP 时充当 APP。
+
+功能（对应开发规范 v0.2 第 7～10、12 节里 APP 的职责，协议版本 2）：
+  - 扫描并连接 LuckyLink 设备，配对绑定，订阅 EVENT / AUDIO，完成 SESSION_HELLO 握手；
+  - 上行：收到 HELLO 按 (device_id, event_id) 去重保存后才确认；收到 CLIP_META 分包下载录音，
+    断点续传、重复包检查、丢包回退，收齐校验 CRC32 后 COMMIT_CLIP 并保存 WAV；
+  - 下行：--app-hello 向挂坠打招呼；--send / --send-tone 把 WAV 或测试音作为留言下发，
+    窗口发送、按 RX_ACK 续传，最后 MSG_COMMIT；--play-mode 设置按键2短按播放开关；
+  - 断线后自动重连，重新握手并续传（上下行都续传）。
+
+依赖：Python 3.9+ 和 bleak（ESP-IDF 自带的 Python 环境里已经安装）。
+用法见 README，常用：
+    python tools/luckylink_app.py              连接并一直运行
+    python tools/luckylink_app.py --selftest   只自检协议编解码
+"""
+import argparse
+import asyncio
+import json
+import struct
+import sys
+import time
+import zlib
+from pathlib import Path
+
+SERVICE_UUID = "b7e10000-6c75-4c6b-9a21-4c75636b794c"
+CONTROL_UUID = "b7e10001-6c75-4c6b-9a21-4c75636b794c"
+EVENT_UUID = "b7e10002-6c75-4c6b-9a21-4c75636b794c"
+AUDIO_UUID = "b7e10003-6c75-4c6b-9a21-4c75636b794c"
+INFO_UUID = "b7e10004-6c75-4c6b-9a21-4c75636b794c"
+RX_AUDIO_UUID = "b7e10005-6c75-4c6b-9a21-4c75636b794c"
+
+PROTOCOL_VERSION = 2
+FRAME_LEN = 20
+SAMPLE_RATE = 16000
+
+OP_SESSION_HELLO = 0x01
+OP_GET_STATUS = 0x02
+OP_ACK_HELLO = 0x03
+OP_LIST_CLIP = 0x10
+OP_START_UPLOAD = 0x11
+OP_AUDIO_ACK = 0x12
+OP_COMMIT_CLIP = 0x13
+OP_PAUSE_UPLOAD = 0x14
+OP_SET_UNREAD = 0x20
+OP_APP_HELLO = 0x21
+OP_PING = 0x30
+OP_MSG_BEGIN = 0x40
+OP_MSG_COMMIT = 0x41
+OP_MSG_ABORT = 0x42
+OP_MSG_LIST = 0x43
+OP_MSG_DELETE = 0x44
+OP_SET_PLAY_MODE = 0x45
+
+EVT_COMMAND_RESULT = 0x80
+EVT_STATUS = 0x81
+EVT_HELLO = 0x82
+EVT_RECORD_STARTED = 0x83
+EVT_RECORD_STOPPED = 0x84
+EVT_CLIP_META = 0x85
+EVT_UPLOAD_PAUSED = 0x86
+EVT_CLIP_COMMITTED = 0x87
+EVT_PLAYBACK_STARTED = 0x88
+EVT_PLAYBACK_FINISHED = 0x89
+EVT_RX_ACK = 0x8A
+EVT_MSG_STORED = 0x8B
+EVT_INBOX_ITEM = 0x8C
+EVT_PLAY_MODE = 0x8D
+EVT_ERROR = 0x8F
+MODULE_RX_TRANSFER = 7
+
+STATUS_NAMES = [
+    "OK", "BAD_VERSION", "BAD_LENGTH", "BAD_ARGUMENT", "UNAUTHORIZED", "BUSY", "NO_SPACE",
+    "NOT_FOUND", "BAD_OFFSET", "CRC_MISMATCH", "IO_ERROR", "TOO_SHORT", "LOW_BATTERY",
+    "UNSUPPORTED", "NOT_READY", "TIMEOUT",
+]
+STATE_NAMES = ["BOOT", "IDLE", "RECORDING", "FINALIZING", "CLIP_PENDING", "UPLOADING", "FAULT"]
+BATTERY_NAMES = ["未知", "正常", "低", "严重低"]
+STOP_REASONS = ["松开按键", "录满 30 秒", "出错"]
+PLAY_END_REASONS = ["播完", "短按跳过", "长按录音打断", "出错", "被删除"]
+MSG_STATES = ["接收中", "未播放", "已播放"]
+
+CONTROL_TIMEOUT_S = 2.0
+CONTROL_RETRIES = 3
+
+
+def status_name(code: int) -> str:
+    return STATUS_NAMES[code] if code < len(STATUS_NAMES) else f"状态码{code}"
+
+
+# ---------------- 协议编解码 ----------------
+
+def encode_control(opcode: int, tx_id: int, object_id: int = 0, arg0: int = 0, arg1: int = 0,
+                   arg2: int = 0) -> bytes:
+    return struct.pack("<BBHIIII", PROTOCOL_VERSION, opcode, tx_id, object_id, arg0, arg1, arg2)
+
+
+def decode_event(data: bytes) -> dict:
+    if len(data) != FRAME_LEN:
+        raise ValueError(f"EVENT 帧长度 {len(data)}，应为 {FRAME_LEN}")
+    version, event_type, flags, status, sequence, object_id, arg0, arg1 = struct.unpack(
+        "<BBBBIIII", data)
+    return {"version": version, "type": event_type, "flags": flags, "status": status,
+            "sequence": sequence, "object_id": object_id, "arg0": arg0, "arg1": arg1}
+
+
+def decode_audio(data: bytes):
+    clip_id, offset = struct.unpack_from("<II", data, 0)
+    return clip_id, offset, bytes(data[8:])
+
+
+def crc32(data: bytes, crc: int = 0) -> int:
+    """CRC32/ISO-HDLC，与 zlib.crc32 相同。"""
+    return zlib.crc32(data, crc) & 0xFFFFFFFF
+
+
+def wav_header(total_bytes: int) -> bytes:
+    """44 字节标准 PCM WAV 头：16 kHz、单声道、16 位。"""
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + total_bytes, b"WAVE", b"fmt ", 16, 1,
+                       1, SAMPLE_RATE, SAMPLE_RATE * 2, 2, 16, b"data", total_bytes)
+
+
+def selftest() -> bool:
+    """用开发规范第 12 节的报文样例检查编解码。"""
+    checks = []
+    checks.append(encode_control(OP_SESSION_HELLO, 1, arg0=2) == bytes.fromhex(
+        "0201010000000000020000000000000000000000"))
+    checks.append(encode_control(OP_ACK_HELLO, 2, object_id=42) == bytes.fromhex(
+        "020302002a000000000000000000000000000000"))
+    checks.append(encode_control(OP_AUDIO_ACK, 3, object_id=7, arg0=6) == bytes.fromhex(
+        "0212030007000000060000000000000000000000"))
+    checks.append(encode_control(OP_APP_HELLO, 4, object_id=5) == bytes.fromhex(
+        "0221040005000000000000000000000000000000"))
+    checks.append(encode_control(OP_MSG_BEGIN, 5, 3, 32000, 0x12345678, 8) == bytes.fromhex(
+        "0240050003000000007d00007856341208000000"))
+    checks.append(encode_control(OP_SET_PLAY_MODE, 6, arg0=1) == bytes.fromhex(
+        "0245060000000000010000000000000000000000"))
+    checks.append(encode_control(OP_MSG_COMMIT, 7, 3, 32000, 0x12345678) == bytes.fromhex(
+        "0241070003000000007d00007856341200000000"))
+    rx_ack = decode_event(bytes.fromhex("028a000007000000030000000600000000000000"))
+    checks.append((rx_ack["type"], rx_ack["sequence"], rx_ack["object_id"], rx_ack["arg0"])
+                  == (EVT_RX_ACK, 7, 3, 6))
+    hello = decode_event(bytes.fromhex("02820000010000002a00000040e20100d80e0000"))
+    checks.append((hello["type"], hello["sequence"], hello["object_id"], hello["arg0"],
+                   hello["arg1"]) == (EVT_HELLO, 1, 42, 123456, 3800))
+    clip_id, offset, pcm = decode_audio(bytes.fromhex("07000000000000000000e80318fc"))
+    checks.append((clip_id, offset, struct.unpack("<3h", pcm)) == (7, 0, (0, 1000, -1000)))
+    checks.append(crc32(b"123456789") == 0xCBF43926)
+    header = wav_header(960000)
+    checks.append(len(header) == 44 and header[40:44] == struct.pack("<I", 960000))
+    return all(checks)
+
+
+# ---------------- 下行留言的音频准备 ----------------
+
+MAX_MSG_BYTES = 30 * 32000
+MIN_MSG_BYTES = 32000 * 300 // 1000
+
+
+def load_wav_as_pcm(path: Path) -> bytes:
+    """读 16 位 PCM WAV，混成单声道、线性插值重采样到 16 kHz，返回 PCM16 小端。"""
+    import array
+    import wave
+    with wave.open(str(path), "rb") as wav:
+        if wav.getsampwidth() != 2:
+            raise ValueError("只支持 16 位 PCM WAV")
+        channels, rate = wav.getnchannels(), wav.getframerate()
+        raw = wav.readframes(wav.getnframes())
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    mono = [sum(samples[i:i + channels]) // channels for i in range(0, len(samples), channels)]
+    if rate != SAMPLE_RATE and mono:
+        count = int(len(mono) * SAMPLE_RATE / rate)
+        step = rate / SAMPLE_RATE
+        out = []
+        for i in range(count):
+            pos = i * step
+            j = int(pos)
+            frac = pos - j
+            nxt = mono[j + 1] if j + 1 < len(mono) else mono[j]
+            out.append(int(mono[j] + (nxt - mono[j]) * frac))
+        mono = out
+    pcm = array.array("h", (max(-32768, min(32767, s)) for s in mono))
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    return pcm.tobytes()
+
+
+def make_tone(duration_ms: int, freq: int = 660) -> bytes:
+    """测试用的提示音：正弦波，响 400 ms、停 200 ms 循环。"""
+    import math
+    count = SAMPLE_RATE * duration_ms // 1000
+    out = bytearray()
+    for i in range(count):
+        on = (i * 1000 // SAMPLE_RATE) % 600 < 400
+        value = int(8000 * math.sin(2 * math.pi * freq * i / SAMPLE_RATE)) if on else 0
+        out += struct.pack("<h", value)
+    return bytes(out)
+
+
+def fit_message(pcm: bytes) -> bytes:
+    """限制在 0.3～30 秒、偶数字节。"""
+    pcm = pcm[:MAX_MSG_BYTES]
+    pcm = pcm[:len(pcm) // 2 * 2]
+    if len(pcm) < MIN_MSG_BYTES:
+        raise ValueError("留言太短（不足 0.3 秒）")
+    return pcm
+
+
+# ---------------- 本地存储 ----------------
+
+class LocalStore:
+    """已处理的 HELLO（去重）和下载中的录音，都按 device_id 分开保存。"""
+
+    def __init__(self, root: Path, device_id: str):
+        self.dir = root / device_id
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.hello_path = self.dir / "hello.json"
+        self.hellos = {}
+        if self.hello_path.exists():
+            self.hellos = json.loads(self.hello_path.read_text(encoding="utf-8"))
+
+    def save_hello(self, event_id: int, uptime_ms: int, battery_mv: int) -> bool:
+        """保存一条问候。已存在返回 False（重复通知），新保存返回 True。"""
+        key = str(event_id)
+        if key in self.hellos:
+            return False
+        self.hellos[key] = {"device_uptime_ms": uptime_ms, "battery_mv": battery_mv,
+                            "phone_received_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        temp = self.hello_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(self.hellos, indent=1), encoding="utf-8")
+        temp.replace(self.hello_path)   # 写完整再替换，相当于一次事务
+        return True
+
+    # ---- 下行留言发件箱：留言 ID 先持久化再使用，断线重连后用同一 ID 续传 ----
+
+    @property
+    def outbox_path(self) -> Path:
+        return self.dir / "outbox.json"
+
+    def load_outbox(self) -> list:
+        if self.outbox_path.exists():
+            return json.loads(self.outbox_path.read_text(encoding="utf-8"))
+        return []
+
+    def save_outbox(self, items: list):
+        temp = self.outbox_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+        temp.replace(self.outbox_path)
+
+    def add_message(self, label: str, pcm: bytes) -> dict:
+        items = self.load_outbox()
+        # 用秒级时间戳做 ID：每台设备单调递增，也不会和开发板 tone 命令生成的小 ID 冲突
+        last = max([item["id"] for item in items] + [0])
+        msg_id = max(int(time.time()), last + 1)
+        path = self.dir / f"msg_{msg_id}.pcm"
+        path.write_bytes(pcm)
+        item = {"id": msg_id, "label": label, "size": len(pcm), "crc": crc32(pcm),
+                "pcm": path.name, "state": "queued"}
+        items.append(item)
+        self.save_outbox(items)
+        return item
+
+    def update_message(self, msg_id: int, **changes):
+        items = self.load_outbox()
+        for item in items:
+            if item["id"] == msg_id:
+                item.update(changes)
+        self.save_outbox(items)
+
+    def part_path(self, clip_id: int) -> Path:
+        return self.dir / f"clip_{clip_id}.part"
+
+    def meta_path(self, clip_id: int) -> Path:
+        return self.dir / f"clip_{clip_id}.meta.json"
+
+    def wav_path(self, clip_id: int) -> Path:
+        return self.dir / f"clip_{clip_id}.wav"
+
+    def resume_offset(self, clip_id: int, size: int, crc: int) -> int:
+        """临时文件与设备上的片段一致时返回已落盘的连续偏移，否则清空并返回 0。"""
+        part, meta = self.part_path(clip_id), self.meta_path(clip_id)
+        if part.exists() and meta.exists():
+            saved = json.loads(meta.read_text(encoding="utf-8"))
+            have = part.stat().st_size
+            if saved == {"size": size, "crc": crc} and have <= size and have % 2 == 0:
+                return have
+        part.write_bytes(b"")
+        meta.write_text(json.dumps({"size": size, "crc": crc}), encoding="utf-8")
+        return 0
+
+
+# ---------------- 一次连接内的会话 ----------------
+
+class Session:
+    def __init__(self, client, args):
+        self.client = client
+        self.args = args
+        self.tx_id = 0
+        self.results = {}           # tx_id -> Future
+        self.control_lock = asyncio.Lock()
+        self.store = None
+        self.device_id = ""
+        self.events = asyncio.Queue()
+        # 下载状态
+        self.clip = None            # {"id", "size", "crc"}
+        self.next_offset = 0
+        self.acked_offset = 0
+        self.file = None
+        self.need_ack = asyncio.Event()
+        self.packets_since_ack = 0
+        self.audio_count = 0
+        self.download_started = 0.0
+        self.download_error = None
+        self.download_task = None
+        self.list_clip_at = 0.0     # 下载失败后，到这个时刻重新查询片段
+        self.last_sequence = 0
+        # 下行留言
+        self.rx_msg = 0             # 正在发送的留言
+        self.rx_acked = 0           # 设备确认已落盘的连续偏移
+        self.rx_ack_event = asyncio.Event()
+        self.rx_stored = set()      # 收到 MSG_STORED 的留言
+        self.rx_busy = False        # 设备开始录音，要求停止下行发送
+        self.downlink_task = None
+        self.rx_write_count = 0
+        self.rx_stale_acks = 0      # 收到的“连续点没前进”的 RX_ACK 次数
+
+    # ---- 控制请求：串行发送，按 tx_id 配对 COMMAND_RESULT，超时重发同一报文 ----
+
+    async def request(self, opcode: int, object_id: int = 0, arg0: int = 0, arg1: int = 0,
+                      arg2: int = 0) -> dict:
+        async with self.control_lock:
+            self.tx_id = self.tx_id % 65535 + 1
+            tx_id = self.tx_id
+            frame = encode_control(opcode, tx_id, object_id, arg0, arg1, arg2)
+            for _ in range(CONTROL_RETRIES):
+                future = asyncio.get_running_loop().create_future()
+                self.results[tx_id] = future
+                await self.client.write_gatt_char(CONTROL_UUID, frame, response=True)
+                try:
+                    return await asyncio.wait_for(future, CONTROL_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    print(f"  请求 0x{opcode:02x} 超时，重发")
+                finally:
+                    self.results.pop(tx_id, None)
+            raise TimeoutError(f"请求 0x{opcode:02x} 连续 {CONTROL_RETRIES} 次没有应答")
+
+    # ---- 通知回调（在 asyncio 事件循环里执行） ----
+
+    def on_event(self, _char, data: bytearray):
+        try:
+            event = decode_event(bytes(data))
+        except ValueError as error:
+            print(f"  忽略异常的 EVENT：{error}")
+            return
+        if event["version"] != PROTOCOL_VERSION:
+            print(f"  忽略未知协议版本 {event['version']}")
+            return
+        if self.last_sequence and event["sequence"] != self.last_sequence + 1:
+            print(f"  [诊断] 通知序号从 {self.last_sequence} 跳到 {event['sequence']}")
+        self.last_sequence = event["sequence"]
+        if event["type"] == EVT_COMMAND_RESULT:
+            future = self.results.get(event["object_id"])
+            if future and not future.done():
+                future.set_result(event)
+        elif event["type"] == EVT_RX_ACK:
+            if event["object_id"] == self.rx_msg:
+                if event["arg0"] <= self.rx_acked:
+                    self.rx_stale_acks += 1
+                self.rx_acked = max(self.rx_acked, event["arg0"])
+                self.rx_ack_event.set()
+        elif event["type"] == EVT_MSG_STORED:
+            self.rx_stored.add(event["object_id"])
+            self.rx_ack_event.set()
+            self.events.put_nowait(event)
+        else:
+            if event["type"] == EVT_ERROR and event["arg0"] == MODULE_RX_TRANSFER and \
+                    event["status"] == 5:
+                self.rx_busy = True
+                self.rx_ack_event.set()
+            self.events.put_nowait(event)
+
+    def on_audio(self, _char, data: bytearray):
+        if self.clip is None or self.file is None or len(data) < 8:
+            return
+        clip_id, offset, pcm = decode_audio(bytes(data))
+        self.audio_count += 1
+        if self.args.drop_every and self.audio_count % self.args.drop_every == 0:
+            return      # 故障注入：假装这个包丢了
+        if clip_id != self.clip["id"] or offset % 2 or len(pcm) % 2 or \
+                offset + len(pcm) > self.clip["size"]:
+            self.download_error = "收到错误的片段 ID 或越界数据"
+        elif offset == self.next_offset:
+            self.file.write(pcm)
+            self.next_offset += len(pcm)
+            self.packets_since_ack += 1
+        elif offset < self.next_offset:
+            # 重复包：内容必须和已保存的一致，一致就丢弃
+            overlap = min(len(pcm), self.next_offset - offset)
+            self.file.flush()
+            self.file.seek(offset)
+            same = self.file.read(overlap) == pcm[:overlap]
+            self.file.seek(self.next_offset)
+            if not same:
+                self.download_error = "重复包的内容与已保存的不一致"
+        else:
+            # 偏移跳跃：中间丢了包，不前进，确认当前的连续位置
+            self.packets_since_ack = self.args.window
+        # 每收到半个窗口就确认一次，设备的滑动窗口就不会停下来等
+        if self.download_error or self.packets_since_ack >= (self.args.window + 1) // 2 or \
+                self.next_offset == self.clip["size"]:
+            self.need_ack.set()
+
+    # ---- 握手 ----
+
+    async def start(self):
+        info = json.loads(bytes(await self.client.read_gatt_char(INFO_UUID)).decode("utf-8"))
+        if info.get("protocol") != PROTOCOL_VERSION:
+            raise RuntimeError(f"设备协议版本 {info.get('protocol')}，本程序只支持 {PROTOCOL_VERSION}")
+        self.device_id = info["device_id"]
+        self.store = LocalStore(Path(self.args.out), self.device_id)
+        print(f"设备信息：固件 {info['fw']}，硬件 {info['hw']}，ID 末四位 {self.device_id[-4:]}")
+
+        await self.client.start_notify(EVENT_UUID, self.on_event)
+        await self.client.start_notify(AUDIO_UUID, self.on_audio)
+        result = await self.request(OP_SESSION_HELLO, arg0=PROTOCOL_VERSION)
+        if result["status"] != 0:
+            raise RuntimeError(f"握手失败：{status_name(result['status'])}")
+        print(f"握手完成，MTU {self.client.mtu_size}。现在可以按开发板上的按键了。")
+        inbox = info.get("inbox", {})
+        print(f"设备收件箱容量 {inbox.get('capacity_bytes', 0) / 32000:.0f} 秒，"
+              f"最多 {inbox.get('max_msgs', 0)} 条")
+
+        if self.args.play_mode:
+            result = await self.request(OP_SET_PLAY_MODE, arg0=1 if self.args.play_mode == "on" else 0)
+            print(f"设置短按播放 {self.args.play_mode}：{status_name(result['status'])}")
+        if self.args.app_hello and not getattr(self.args, "_hello_sent", False):
+            result = await self.request(OP_APP_HELLO, object_id=int(time.time()))
+            self.args._hello_sent = result["status"] == 0
+            print(f"向挂坠打招呼：{status_name(result['status'])}（挂坠应黄色闪烁）")
+        if self.args.delete_played:
+            result = await self.request(OP_MSG_DELETE, object_id=0)
+            print(f"删除挂坠上已播放的留言：{status_name(result['status'])}")
+        await self.request(OP_MSG_LIST)
+
+        # 命令行指定的留言只在第一次连接时加入发件箱，之后断线重连从发件箱续传
+        if not getattr(self.args, "_queued", False):
+            self.args._queued = True
+            for path in self.args.send or []:
+                item = self.store.add_message(Path(path).name, fit_message(load_wav_as_pcm(Path(path))))
+                print(f"留言 #{item['id']} 已加入发件箱：{path}，{item['size'] / 32000:.1f} 秒")
+            if self.args.send_list:
+                manifest_path = Path(self.args.send_list)
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                for entry in manifest["messages"]:
+                    wav_path = manifest_path.parent / entry["file"]
+                    label = entry.get("label", entry["file"])
+                    item = self.store.add_message(label, fit_message(load_wav_as_pcm(wav_path)))
+                    print(f"留言 #{item['id']} 已加入发件箱：{label}，{item['size'] / 32000:.1f} 秒")
+            for ms in self.args.send_tone or []:
+                item = self.store.add_message(f"tone {ms}ms", fit_message(make_tone(ms)))
+                print(f"留言 #{item['id']} 已加入发件箱：测试音 {ms} ms")
+        self.downlink_task = asyncio.create_task(self.send_outbox())
+
+    # ---- 事件处理 ----
+
+    async def handle_event(self, event: dict):
+        kind, obj, arg0, arg1 = event["type"], event["object_id"], event["arg0"], event["arg1"]
+        if kind == EVT_STATUS:
+            self.print_status(obj, arg0, arg1)
+        elif kind == EVT_HELLO:
+            # 先在本地保存成功，再确认；重复通知不重复提示
+            is_new = self.store.save_hello(obj, arg0, arg1)
+            if is_new:
+                print(f"\n>>> 向你打个招呼！（问候 #{obj}，设备电量 {arg1} mV）\n")
+            result = await self.request(OP_ACK_HELLO, object_id=obj)
+            if result["status"] != 0:
+                print(f"  确认问候 #{obj} 失败：{status_name(result['status'])}")
+        elif kind == EVT_RECORD_STARTED:
+            print(f"设备开始录音（片段 #{obj}）……")
+        elif kind == EVT_RECORD_STOPPED:
+            reason = STOP_REASONS[arg1] if arg1 < len(STOP_REASONS) else str(arg1)
+            print(f"设备录音结束：{arg0 / 1000:.1f} 秒，原因：{reason}")
+        elif kind == EVT_CLIP_META:
+            # 下载放到后台任务里，期间仍然可以处理问候等其他事件
+            if self.download_task is None or self.download_task.done():
+                self.download_task = asyncio.create_task(self.download(obj, arg0, arg1))
+        elif kind == EVT_UPLOAD_PAUSED:
+            print(f"设备暂停上传，已确认到 {arg0} 字节")
+        elif kind == EVT_CLIP_COMMITTED:
+            pass    # 在 download() 里按 COMMIT 的应答处理
+        elif kind == EVT_MSG_STORED:
+            print(f"挂坠已保存留言 #{obj}（{arg0 / 32000:.1f} 秒）")
+        elif kind == EVT_INBOX_ITEM:
+            state = MSG_STATES[arg1 & 0xFF] if (arg1 & 0xFF) < len(MSG_STATES) else str(arg1)
+            print(f"  [收件箱] 留言 #{obj}：{arg0 / 32000:.1f} 秒，{state}")
+            if (arg1 & 0xFF) == 2:
+                self.store.update_message(obj, state="played")
+        elif kind == EVT_PLAY_MODE:
+            print(f"[挂坠] 短按播放 {'开' if arg0 else '关'}，未播放留言 {arg1} 条")
+        elif kind == EVT_PLAYBACK_STARTED:
+            replay = "重播" if arg1 & 0x100 else "播放"
+            print(f">>> 挂坠开始{replay}留言 #{obj}（{arg0 / 1000:.1f} 秒），还有 {arg1 & 0xFF} 条未播放")
+            self.store.update_message(obj, state="played")
+        elif kind == EVT_PLAYBACK_FINISHED:
+            reason = PLAY_END_REASONS[arg1] if arg1 < len(PLAY_END_REASONS) else str(arg1)
+            print(f"挂坠留言 #{obj} 播放结束：{reason}，播放了 {arg0 / 1000:.1f} 秒")
+        elif kind == EVT_ERROR:
+            print(f"设备提示：{status_name(event['status'])}（模块 {arg0}，对象 {obj}）")
+        else:
+            print(f"  未知事件 0x{kind:02x}")
+
+    def print_status(self, clip_id: int, battery_mv: int, bits: int):
+        state = bits & 0xFF
+        percent = (bits >> 8) & 0xFF
+        level = (bits >> 16) & 0x3
+        state_text = STATE_NAMES[state] if state < len(STATE_NAMES) else str(state)
+        battery = "未知" if battery_mv == 0 else f"{battery_mv / 1000:.2f} V"
+        percent_text = "未标定" if percent == 255 else f"{percent}%"
+        print(f"[状态] {state_text}，电池 {battery}（{BATTERY_NAMES[level]}，电量 {percent_text}），"
+              f"待传片段：{'#' + str(clip_id) if bits & (1 << 18) else '无'}，"
+              f"未确认问候：{'有' if bits & (1 << 19) else '无'}，"
+              f"未播放留言 {(bits >> 24) & 0xFF} 条，短按播放{'开' if bits & (1 << 21) else '关'}"
+              f"{'，正在播放' if bits & (1 << 22) else ''}{'，正在接收留言' if bits & (1 << 20) else ''}"
+              f"{'，家人问候提示中' if bits & (1 << 23) else ''}")
+
+    # ---- 录音下载 ----
+
+    async def download(self, clip_id: int, size: int, crc: int):
+        wav = self.store.wav_path(clip_id)
+        if wav.exists():
+            # 之前已经收齐并校验过，只是设备没收到回执：重复 COMMIT 即可
+            result = await self.request(OP_COMMIT_CLIP, object_id=clip_id, arg0=size, arg1=crc)
+            print(f"片段 #{clip_id} 之前已保存，重新确认：{status_name(result['status'])}")
+            return
+
+        offset = self.store.resume_offset(clip_id, size, crc)
+        self.clip = {"id": clip_id, "size": size, "crc": crc}
+        self.next_offset = self.acked_offset = offset
+        self.packets_since_ack = 0
+        self.download_error = None
+        self.need_ack.clear()
+        self.file = open(self.store.part_path(clip_id), "r+b")
+        self.file.seek(offset)
+        self.download_started = time.monotonic()
+        print(f"下载片段 #{clip_id}：{size} 字节（{size / 32000:.1f} 秒），从 {offset} 字节开始")
+        try:
+            result = await self.request(OP_START_UPLOAD, object_id=clip_id, arg0=offset,
+                                        arg1=self.args.window)
+            if result["status"] != 0:
+                print(f"  设备拒绝上传：{status_name(result['status'])}")
+                return
+            stalled = 0
+            while self.next_offset < size:
+                try:
+                    await asyncio.wait_for(self.need_ack.wait(), 0.5)
+                except asyncio.TimeoutError:
+                    pass
+                self.need_ack.clear()
+                if self.download_error:
+                    raise RuntimeError(self.download_error)
+                if self.next_offset > self.acked_offset:
+                    await self.send_ack()
+                    stalled = 0
+                else:
+                    stalled += 1
+                    if stalled > 30:     # 15 秒没有任何新数据
+                        raise RuntimeError("下载长时间没有进展")
+            if self.next_offset > self.acked_offset:
+                await self.send_ack()
+            await self.finish_download()
+        except RuntimeError as error:
+            print(f"\n  下载中止：{error}。稍后重新查询片段并续传")
+            await self.request(OP_PAUSE_UPLOAD, object_id=clip_id)
+            self.list_clip_at = time.monotonic() + 2.0
+        except Exception as error:     # 断线等：留给主循环处理，这里只负责收尾
+            print(f"\n  下载中断：{error or type(error).__name__}")
+        finally:
+            if self.file:
+                self.file.close()
+            self.file = None
+            self.clip = None
+
+    async def send_ack(self):
+        self.file.flush()       # 先落盘，再确认“这些字节已持久化”
+        offset = self.next_offset
+        self.packets_since_ack = 0
+        result = await self.request(OP_AUDIO_ACK, object_id=self.clip["id"], arg0=offset)
+        if result["status"] != 0:
+            raise RuntimeError(f"AUDIO_ACK 被拒绝：{status_name(result['status'])}")
+        self.acked_offset = offset
+        size = self.clip["size"]
+        print(f"\r  已接收 {offset}/{size} 字节（{offset * 100 // size}%）", end="", flush=True)
+
+    async def finish_download(self):
+        clip_id, size, crc = self.clip["id"], self.clip["size"], self.clip["crc"]
+        self.file.flush()
+        self.file.close()
+        self.file = None
+        part = self.store.part_path(clip_id)
+        pcm = part.read_bytes()
+        elapsed = time.monotonic() - self.download_started
+        print(f"\n  收齐，用时 {elapsed:.1f} 秒")
+        if len(pcm) != size or crc32(pcm) != crc:
+            # 校验失败：清空损坏的临时文件，下次从 0 重传；设备上的原件保留
+            part.unlink()
+            raise RuntimeError("CRC 校验失败")
+        wav = self.store.wav_path(clip_id)
+        temp = wav.with_suffix(".wav.tmp")
+        temp.write_bytes(wav_header(size) + pcm)
+        temp.replace(wav)       # WAV 写完整之后才通知设备可以回收
+        result = await self.request(OP_COMMIT_CLIP, object_id=clip_id, arg0=size, arg1=crc)
+        if result["status"] != 0:
+            print(f"  设备没有接受 COMMIT：{status_name(result['status'])}")
+            return
+        part.unlink(missing_ok=True)
+        self.store.meta_path(clip_id).unlink(missing_ok=True)
+        print(f">>> 收到一段语音：{size / 32000:.1f} 秒，已保存为 {wav}")
+        if self.args.play and sys.platform == "win32":
+            import winsound
+            winsound.PlaySound(str(wav), winsound.SND_FILENAME | winsound.SND_ASYNC)
+
+    # ---- 下行留言发送（规范 10.2） ----
+
+    def rx_ack_seen_no_progress(self) -> bool:
+        """自上次检查以来，挂坠是否回过连续点没前进的 RX_ACK（说明有丢包或重复包）。"""
+        seen = self.rx_stale_acks > 0
+        self.rx_stale_acks = 0
+        return seen
+
+    def upload_in_progress(self) -> bool:
+        return self.download_task is not None and not self.download_task.done()
+
+    async def send_outbox(self):
+        try:
+            for item in self.store.load_outbox():
+                if item["state"] in ("stored", "played", "failed"):
+                    continue
+                while True:
+                    while self.upload_in_progress():    # 上行优先
+                        await asyncio.sleep(0.5)
+                    outcome = await self.send_message(item)
+                    if outcome != "busy":
+                        break
+                    print("  挂坠忙（有录音待上传或正在录音），稍后重试")
+                    await asyncio.sleep(3.0)
+        except Exception as error:     # 断线等：留给主循环处理
+            print(f"\n  留言发送中断：{error or type(error).__name__}")
+
+    async def send_message(self, item: dict) -> str:
+        msg_id, size, crc = item["id"], item["size"], item["crc"]
+        pcm = (self.store.dir / item["pcm"]).read_bytes()
+        self.rx_msg, self.rx_acked, self.rx_busy = msg_id, 0, False
+        self.rx_stale_acks = 0
+        self.rx_ack_event.clear()
+        self.rx_stored.discard(msg_id)
+        result = await self.request(OP_MSG_BEGIN, object_id=msg_id, arg0=size, arg1=crc,
+                                    arg2=self.args.window)
+        status = result["status"]
+        if status == 5:
+            return "busy"
+        if status != 0:
+            print(f"留言 #{msg_id} 被挂坠拒绝：{status_name(status)}")
+            self.store.update_message(msg_id, state="failed")
+            return "failed"
+        # 等第一个 RX_ACK（挂坠在擦除 Flash），或已保存过的 MSG_STORED
+        try:
+            await asyncio.wait_for(self.rx_ack_event.wait(), 10.0)
+        except asyncio.TimeoutError:
+            print(f"留言 #{msg_id}：挂坠 10 秒没有给出续传点，稍后重试")
+            return "busy"
+        if msg_id in self.rx_stored:
+            self.store.update_message(msg_id, state="stored")
+            return "stored"
+
+        mtu = self.client.mtu_size or 23
+        chunk = (min(mtu - 3, 244) - 8) // 2 * 2
+        acked = self.rx_acked
+        pos = acked
+        stalls = 0
+        started = time.monotonic()
+        print(f"发送留言 #{msg_id}（{item['label']}）：{size} 字节，从 {acked} 开始，每包 {chunk} 字节")
+        self.store.update_message(msg_id, state="sending")
+        # 滑动窗口：已发送未确认的数据最多 window 个包；确认一到就继续发，不停下来等。
+        # 挂坠每收到半个窗口回一次 RX_ACK；有丢包时它回的连续点不前进，这时从那里重发
+        window_bytes = self.args.window * chunk
+        last_progress = time.monotonic()
+        last_print = 0.0
+        stalls = 0
+        while acked < size:
+            limit = min(size, acked + window_bytes)
+            while pos < limit:
+                n = min(chunk, limit - pos)
+                self.rx_write_count += 1
+                if not (self.args.drop_every and self.rx_write_count % self.args.drop_every == 0):
+                    packet = struct.pack("<II", msg_id, pos) + pcm[pos:pos + n]
+                    await self.client.write_gatt_char(RX_AUDIO_UUID, packet, response=False)
+                pos += n
+            try:
+                await asyncio.wait_for(self.rx_ack_event.wait(), 0.5)
+            except asyncio.TimeoutError:
+                pass
+            self.rx_ack_event.clear()
+            if self.rx_busy:
+                print(f"\n留言 #{msg_id}：挂坠开始录音，暂停发送")
+                return "busy"
+            now = time.monotonic()
+            if self.rx_acked > acked:
+                acked = self.rx_acked
+                last_progress = now
+                stalls = 0
+                if pos < acked:
+                    pos = acked
+            elif pos > acked and self.rx_ack_seen_no_progress():
+                pos = acked     # 挂坠报告的连续点没前进：中间丢了包，从这里重发
+            if now - last_progress > 2.0:
+                stalls += 1
+                if stalls >= 5:
+                    print(f"\n留言 #{msg_id}：连续 5 次没有进展，暂停，下次连接续传")
+                    return "paused"
+                pos = acked     # 2 秒没有进展：从最后确认处重发
+                last_progress = now
+            if now - last_print > 0.5 or acked == size:
+                last_print = now
+                print(f"\r  已发送 {acked}/{size} 字节（{acked * 100 // size}%）", end="", flush=True)
+
+        elapsed = time.monotonic() - started
+        result = await self.request(OP_MSG_COMMIT, object_id=msg_id, arg0=size, arg1=crc)
+        status = result["status"]
+        if status == 0:
+            print(f"\n>>> 留言 #{msg_id} 已传到挂坠（{elapsed:.1f} 秒），挂坠短按按键2即可播放")
+            self.store.update_message(msg_id, state="stored")
+            return "stored"
+        print(f"\n留言 #{msg_id} 提交失败：{status_name(status)}，将从头重发")
+        return "busy" if status == 9 else "failed"
+
+    # ---- 主循环 ----
+
+    async def run(self, stop_at: float):
+        await self.start()
+        next_status = time.monotonic() + self.args.status_interval
+        try:
+            while self.client.is_connected and (not stop_at or time.monotonic() < stop_at):
+                try:
+                    event = await asyncio.wait_for(self.events.get(), 0.5)
+                    await self.handle_event(event)
+                except asyncio.TimeoutError:
+                    pass
+                now = time.monotonic()
+                if self.list_clip_at and now >= self.list_clip_at:
+                    self.list_clip_at = 0.0
+                    await self.request(OP_LIST_CLIP)
+                if self.args.status_interval and now >= next_status:
+                    next_status = now + self.args.status_interval
+                    await self.request(OP_GET_STATUS)
+        finally:
+            for task in (self.download_task, self.downlink_task):
+                if task and not task.done():
+                    task.cancel()
+
+
+async def find_device(args):
+    from bleak import BleakScanner
+
+    def match(device, adv):
+        name = device.name or adv.local_name or ""
+        if args.name:
+            return name == args.name
+        return SERVICE_UUID in [u.lower() for u in adv.service_uuids] or \
+            name.startswith("LuckyLink-")
+
+    return await BleakScanner.find_device_by_filter(match, timeout=args.scan_timeout)
+
+
+async def main_async(args) -> int:
+    try:
+        from bleak import BleakClient
+    except ModuleNotFoundError:
+        print("缺少 bleak 库。请用 ESP-IDF 自带的 Python 运行本脚本，"
+              "或者先执行: python -m pip install bleak")
+        return 2
+    from bleak.exc import BleakError
+
+    stop_at = time.monotonic() + args.duration if args.duration else 0.0
+    while not stop_at or time.monotonic() < stop_at:
+        print("正在扫描 LuckyLink 设备……")
+        device = await find_device(args)
+        if device is None:
+            print("  没有找到设备，请确认开发板已上电")
+            continue
+        print(f"找到 {device.name or '(无名称)'}，正在连接……")
+        try:
+            async with BleakClient(device, timeout=20.0) as client:
+                if args.unpair:
+                    await client.unpair()
+                    print("已删除电脑上保存的配对信息。")
+                    return 0
+                if not args.no_pair:
+                    # 首次绑定需要设备处于配对窗口：长按开发板 BOOT 键 5 秒
+                    await client.pair()
+                await Session(client, args).run(stop_at)
+        except (BleakError, TimeoutError, RuntimeError, OSError, asyncio.TimeoutError) as error:
+            print(f"连接中断：{error or type(error).__name__}")
+            print("  如果是第一次连接：先长按开发板 BOOT 键 5 秒打开配对窗口（屏幕显示 PAIRING）。")
+            print("  如果设备恢复过出厂设置：用 --unpair 删除电脑上的旧配对后再连。")
+        await asyncio.sleep(2.0)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="LuckyLink 电脑端演示程序（充当手机 APP）")
+    parser.add_argument("--name", help="只连接指定名称的设备，如 LuckyLink-AB12")
+    parser.add_argument("--out", default="received", help="保存问候记录和录音的目录")
+    parser.add_argument("--window", type=int, default=8, choices=range(1, 9),
+                        help="上传窗口包数 1..8")
+    parser.add_argument("--status-interval", type=float, default=10.0,
+                        help="每隔多少秒查询一次设备状态，0 表示不查询")
+    parser.add_argument("--scan-timeout", type=float, default=15.0)
+    parser.add_argument("--duration", type=float, default=0.0, help="运行多少秒后退出，0 表示一直运行")
+    parser.add_argument("--play", action="store_true", help="收到语音后自动播放（仅 Windows）")
+    parser.add_argument("--no-pair", action="store_true", help="不主动发起配对")
+    parser.add_argument("--unpair", action="store_true", help="删除电脑上保存的配对信息后退出")
+    parser.add_argument("--drop-every", type=int, default=0,
+                        help="故障注入：每 N 个音频包丢弃 1 个，用来测试重传")
+    parser.add_argument("--selftest", action="store_true", help="只自检协议编解码")
+    parser.add_argument("--app-hello", action="store_true", help="连接后向挂坠打招呼（黄色闪烁）")
+    parser.add_argument("--send", action="append", metavar="WAV",
+                        help="把 16 位 PCM WAV 作为留言下发到挂坠，可重复")
+    parser.add_argument("--send-list", metavar="JSON",
+                        help="按清单发送多条留言，例如 send/messages.json")
+    parser.add_argument("--send-tone", action="append", type=int, metavar="MS",
+                        help="下发一段 MS 毫秒的测试音留言，可重复")
+    parser.add_argument("--play-mode", choices=["on", "off"],
+                        help="设置挂坠按键2短按播放开关")
+    parser.add_argument("--delete-played", action="store_true",
+                        help="连接后删除挂坠上全部已播放的留言")
+    args = parser.parse_args()
+
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+    if args.selftest:
+        ok = selftest()
+        print("协议自检：" + ("通过" if ok else "失败"))
+        return 0 if ok else 1
+    try:
+        return asyncio.run(main_async(args))
+    except KeyboardInterrupt:
+        print("\n已退出")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
