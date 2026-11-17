@@ -93,7 +93,7 @@ uint32_t ll_status_bits(const ll_status_fields_t *f)
            (((uint32_t)f->battery_level & 0x3) << 16) | ((uint32_t)f->has_clip << 18) |
            ((uint32_t)f->has_unacked_hello << 19) | ((uint32_t)f->receiving << 20) |
            ((uint32_t)f->play_enabled << 21) | ((uint32_t)f->playing << 22) |
-           ((uint32_t)f->family_hello << 23) | ((uint32_t)f->unplayed << 24);
+           ((uint32_t)f->family_hello << 23) | ((uint32_t)f->queued << 24);
 }
 
 uint32_t ll_crc32(uint32_t crc, const void *data, size_t len)
@@ -244,10 +244,34 @@ bool ll_protocol_selftest(void)
                                   .object_id = 3, .arg0 = 1000, .arg1 = 1};
     if (!check_event(&e_started, playback_started)) return false;
 
+    static const uint8_t ack_hello_result[LL_FRAME_LEN] = {
+        0x02, 0x22, 0x08, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    const ll_control_t c_ack_result = {.version = 2, .opcode = LL_OP_ACK_HELLO_RESULT,
+                                       .tx_id = 8, .object_id = 5};
+    if (!check_control(&c_ack_result, ack_hello_result)) return false;
+
+    static const uint8_t hello_result[LL_FRAME_LEN] = {
+        0x02, 0x8e, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x05, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x00, 0x00, 0x00,
+    };
+    const ll_event_t e_result = {.type = LL_EVT_APP_HELLO_RESULT, .sequence = 9,
+                                 .object_id = 5, .arg0 = LL_HELLO_CONFIRMED, .arg1 = 120};
+    if (!check_event(&e_result, hello_result)) return false;
+
+    static const uint8_t msg_move[LL_FRAME_LEN] = {
+        0x02, 0x46, 0x09, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    const ll_control_t c_move = {.version = 2, .opcode = LL_OP_MSG_MOVE, .tx_id = 9,
+                                 .object_id = 3, .arg0 = 0, .arg1 = 12};
+    if (!check_control(&c_move, msg_move)) return false;
+
     /* STATUS 位域 */
     const ll_status_fields_t fields = {
         .state = LL_STATE_IDLE, .percent = 255, .battery_level = 1, .has_clip = true,
-        .play_enabled = true, .unplayed = 3,
+        .play_enabled = true, .queued = 3,
     };
     if (ll_status_bits(&fields) != (1u | (255u << 8) | (1u << 16) | (1u << 18) |
                                     (1u << 21) | (3u << 24))) {

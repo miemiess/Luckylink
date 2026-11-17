@@ -31,13 +31,15 @@ typedef struct {
     uint32_t record_ms;         /* 正在录音时的已录时长 */
     /* 下行 */
     bool play_enabled;          /* 按键2短按播放开关 */
-    uint8_t inbox_count;
-    uint8_t inbox_unplayed;
+    uint8_t inbox_count;        /* 收件箱条数（含接收中的） */
+    uint8_t inbox_unplayed;     /* 播放列表条数 */
     uint32_t playing_msg;       /* 正在播放的留言，0 表示没有 */
     uint32_t rx_msg;            /* 正在接收的留言，0 表示没有 */
     uint32_t rx_received;
     uint32_t rx_size;
-    bool family_hello;
+    bool family_hello;          /* 有待确认的家人问候 */
+    bool family_hello_lit;      /* 黄灯正在呼吸（不在暂停期） */
+    uint32_t family_hello_s;    /* 已等待确认的秒数 */
     char message[40];           /* 最近一条提示 */
 } app_snapshot_t;
 
@@ -52,6 +54,9 @@ void app_controller_factory_reset(void);
 
 /* 调试用：在收件箱里生成一条 duration_ms 长的测试提示音留言（不经过 BLE） */
 void app_controller_debug_add_tone(uint32_t duration_ms);
+
+/* 调试用：让待确认的家人问候的计时快进 seconds 秒（验证 5 分钟 / 10 分钟 / 12 小时） */
+void app_controller_debug_advance_family_hello(uint32_t seconds);
 
 /* 调试用：打印收件箱内容 */
 void app_controller_debug_list_inbox(void);

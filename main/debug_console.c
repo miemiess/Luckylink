@@ -54,6 +54,10 @@ static void run_command(char *line)
     } else if (strncmp(line, "tone", 4) == 0) {
         const long ms = line[4] == ' ' ? strtol(line + 5, NULL, 10) : 2000;
         app_controller_debug_add_tone(ms > 0 ? (uint32_t)ms : 2000);
+    } else if (strncmp(line, "fh ", 3) == 0) {
+        /* 家人问候计时快进，例如 fh 300 进入暂停期，fh 43200 触发 12 小时超时 */
+        const long s = strtol(line + 3, NULL, 10);
+        if (s > 0) app_controller_debug_advance_family_hello((uint32_t)s);
     } else if (strcmp(line, "inbox") == 0) {
         app_controller_debug_list_inbox();
     } else if (strcmp(line, "press") == 0) {

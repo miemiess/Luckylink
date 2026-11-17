@@ -32,6 +32,15 @@
 
 #define NVS_NAMESPACE           "ll_app"
 #define KEY_PLAY_ENABLED        "play"
+#define KEY_FAMILY_HELLO        "fh"
+#define KEY_FAMILY_RESULTS      "fh_res"
+
+/* 家人问候：黄灯呼吸 5 分钟、暂停 10 分钟，循环；累计 12 小时没确认则超时取消 */
+#define FAMILY_ON_S             (5 * 60)
+#define FAMILY_CYCLE_S          (15 * 60)
+#define FAMILY_MAX_S            (12 * 3600)
+#define FAMILY_SAVE_PERIOD_S    60      /* 计时每分钟持久化一次，重启后接着计时 */
+#define FAMILY_RESULTS_MAX      4
 
 typedef enum {
     APP_EVT_BUTTON,
@@ -43,6 +52,7 @@ typedef enum {
     APP_EVT_DEBUG_TONE,
     APP_EVT_DEBUG_INBOX,
     APP_EVT_RX_WAKE,        /* 收到下行数据包：只为尽快唤醒控制器 */
+    APP_EVT_DEBUG_FAMILY,
 } app_event_type_t;
 
 typedef struct {
@@ -99,14 +109,34 @@ static uint32_t s_play_token_next;
 static uint32_t s_play_token;       /* 当前播放的标识，0 表示没有在播放 */
 static uint32_t s_play_msg;
 static uint32_t s_play_duration_ms;
-static bool s_play_replay;
 /* 按键2按下时被停止的播放：结束原因要等判定出短按/长按后才知道 */
 static bool s_voice_interrupted;
 static uint32_t s_voice_interrupted_msg;
 static uint32_t s_voice_interrupted_ms;
-/* 最近一次发给 APP 的 PLAY_MODE 内容，-1 表示本次会话还没发过 */
-static int s_mode_sent_enabled = -1;
-static int s_mode_sent_unplayed = -1;
+/* 家人问候：待确认的那一条，以及待发给 APP 的结果（确认 / 超时） */
+typedef struct {
+    uint32_t id;            /* app_hello_id，0 表示没有待确认的问候 */
+    uint32_t pending_s;     /* 已等待的秒数 */
+} family_hello_t;
+
+typedef struct {
+    uint32_t id;
+    uint32_t result;        /* ll_hello_result_t */
+    uint32_t elapsed_s;
+} family_result_t;
+
+static family_hello_t s_family;
+static uint32_t s_family_saved_s;
+static int64_t s_family_tick_us;
+static family_result_t s_family_results[FAMILY_RESULTS_MAX];
+static size_t s_family_result_count;
+static uint32_t s_family_inflight;
+static int s_family_tries;
+static int64_t s_family_next_us;
+
+/* 最近一次推送给 APP 的播放列表版本和开关，-1 表示本次会话还没推送过 */
+static int64_t s_list_sent_version = -1;
+static int s_list_sent_enabled = -1;
 
 /* ---------------- 工具函数 ---------------- */
 
@@ -121,9 +151,7 @@ static void set_message(const char *format, ...)
 
 static void set_state(ll_main_state_t state)
 {
-    if (state == s_state) return;
     s_state = state;
-    indicators_set_uploading(state == LL_STATE_UPLOADING);
 }
 
 static bool is_ready(const ble_link_state_t *link)
@@ -201,8 +229,8 @@ static void send_status(void)
         .receiving = rx_transfer_active(),
         .play_enabled = s_play_enabled,
         .playing = s_play_token != 0,
-        .family_hello = indicators_family_hello_active(),
-        .unplayed = inbox_store_unplayed_count(),
+        .family_hello = s_family.id != 0,
+        .queued = inbox_store_queued_count(),
     };
     send_event(LL_EVT_STATUS, LL_OK, has_clip ? clip.id : 0, battery.mv,
                ll_status_bits(&fields));
@@ -221,24 +249,26 @@ static void send_clip_meta(void)
     }
 }
 
-static void send_play_mode(void)
+/* 推送完整的播放列表：按播放顺序每条一个 INBOX_ITEM，最后 PLAYLIST 作为结束标记 */
+static void send_playlist(void)
 {
     if (!ready_now()) return;
-    const uint8_t unplayed = inbox_store_unplayed_count();
-    send_event(LL_EVT_PLAY_MODE, LL_OK, 0, s_play_enabled, unplayed);
-    s_mode_sent_enabled = s_play_enabled;
-    s_mode_sent_unplayed = unplayed;
-}
-
-static void send_inbox_list(void)
-{
     inbox_msg_t messages[INBOX_MAX_MSGS];
     const size_t count = inbox_store_list(messages, INBOX_MAX_MSGS);
+    uint8_t queued = 0;
     for (size_t i = 0; i < count; ++i) {
+        ll_msg_state_t state = messages[i].state;
+        if (state == LL_MSG_QUEUED) {
+            queued++;
+            if (s_play_token != 0 && messages[i].id == s_play_msg) state = LL_MSG_PLAYING;
+        }
         send_event(LL_EVT_INBOX_ITEM, LL_OK, messages[i].id, messages[i].size,
-                   messages[i].state);
+                   (uint32_t)state | ((uint32_t)messages[i].position << 8));
     }
-    send_play_mode();   /* 列表结束标记 */
+    const uint32_t version = inbox_store_version();
+    send_event(LL_EVT_PLAYLIST, LL_OK, version, s_play_enabled, queued);
+    s_list_sent_version = version;
+    s_list_sent_enabled = s_play_enabled;
 }
 
 /* 拒绝一次操作：红色短闪并把原因告诉 APP */
@@ -258,20 +288,13 @@ static void refuse(ll_status_t status, uint32_t object_id, ll_module_t module,
     set_message("%s: %s", what, name);
 }
 
-/* 交互结束后，电量低时橙色短闪提醒 */
-static void hint_low_battery(void)
-{
-    battery_status_t battery;
-    battery_get(&battery);
-    if (battery.level == BATTERY_LOW || battery.level == BATTERY_CRITICAL) {
-        indicators_notify_low_battery();
-    }
-}
 
 /* ---------------- 播放 ---------------- */
 
-static void start_playback(const inbox_msg_t *message, bool replay)
+/* 短按：播放列表第 1 条。播完才从列表删除（防误触） */
+static void start_playback(const inbox_msg_t *message)
 {
+    if (player_active() && s_play_token == 0) player_stop(NULL);    /* “叮”还没响完 */
     const uint32_t token = ++s_play_token_next ? s_play_token_next : ++s_play_token_next;
     const esp_err_t ret = player_play(message->id, message->size, token);
     if (ret != ESP_OK) {
@@ -280,19 +303,24 @@ static void start_playback(const inbox_msg_t *message, bool replay)
         refuse(LL_IO_ERROR, message->id, LL_MODULE_PLAYER, "Play failed");
         return;
     }
-    /* 已经开始出声：先持久化为已播放，再通知 APP */
     s_play_token = token;
     s_play_msg = message->id;
     s_play_duration_ms = message->size / (LL_AUDIO_BYTES_PER_SEC / 1000);
-    s_play_replay = replay;
-    if (!replay) inbox_store_set_played(message->id, true);
     indicators_set_playing(true);
-    const uint32_t remaining = inbox_store_unplayed_count();
     send_event(LL_EVT_PLAYBACK_STARTED, LL_OK, message->id, s_play_duration_ms,
-               (remaining & 0xFF) | (replay ? 0x100u : 0));
-    set_message("%s message #%lu %lu.%lus", replay ? "Replaying" : "Playing",
-                (unsigned long)message->id, (unsigned long)(s_play_duration_ms / 1000),
+               inbox_store_queued_count());
+    send_playlist();        /* 这条的状态变为“正在播放” */
+    set_message("Playing message #%lu %lu.%lus", (unsigned long)message->id,
+                (unsigned long)(s_play_duration_ms / 1000),
                 (unsigned long)(s_play_duration_ms % 1000 / 100));
+}
+
+/* 完整播完：从列表删除（连同音频），列表变化会推送给 APP */
+static void complete_playback(uint32_t id, uint32_t played_ms)
+{
+    send_event(LL_EVT_PLAYBACK_FINISHED, LL_OK, id, played_ms, LL_PLAY_END_COMPLETE);
+    inbox_store_delete(id, NULL);
+    set_message("Message #%lu played, removed", (unsigned long)id);
 }
 
 /* 由控制器主动停止播放。返回 true 表示打断了一次正在进行的播放，
@@ -308,8 +336,7 @@ static bool stop_playback(uint32_t *msg, uint32_t *played_ms)
     s_play_msg = 0;
     indicators_set_playing(false);
     if (!stopped) {
-        send_event(LL_EVT_PLAYBACK_FINISHED, LL_OK, id, s_play_duration_ms,
-                   LL_PLAY_END_COMPLETE);
+        complete_playback(id, s_play_duration_ms);  /* 恰好已经自然播完 */
         return false;
     }
     if (msg) *msg = id;
@@ -332,34 +359,27 @@ static void handle_player_finished(const player_finished_t *finished)
     s_play_msg = 0;
     indicators_set_playing(false);
     if (finished->error) {
-        /* 播放中途出错：不算已播放（重播的保持原状态） */
-        if (!s_play_replay) inbox_store_set_played(finished->msg_id, false);
+        /* 播放出错：留言保留在列表里 */
         send_event(LL_EVT_PLAYBACK_FINISHED, LL_OK, finished->msg_id, finished->played_ms,
                    LL_PLAY_END_ERROR);
         refuse(LL_IO_ERROR, finished->msg_id, LL_MODULE_PLAYER, "Playback error");
         return;
     }
-    send_event(LL_EVT_PLAYBACK_FINISHED, LL_OK, finished->msg_id, finished->played_ms,
-               LL_PLAY_END_COMPLETE);
-    set_message("Message #%lu played", (unsigned long)finished->msg_id);
+    complete_playback(finished->msg_id, finished->played_ms);
 }
 
-/* 删除留言之后：正在播放的留言如果已不存在，立即停止 */
-static void stop_if_playing_deleted(void)
+/* 播放列表或开关有变化时推送给 APP，并更新黄色闪烁和低电量提示 */
+static void playlist_service(void)
 {
-    if (s_play_token != 0 && !inbox_store_find(s_play_msg, NULL)) {
-        stop_playback_with_reason(LL_PLAY_END_DELETED);
-    }
-}
-
-/* 未播放条数或开关变化时通知 APP，并更新紫色提示 */
-static void play_mode_service(void)
-{
-    const uint8_t unplayed = inbox_store_unplayed_count();
-    indicators_set_unplayed(s_play_enabled && unplayed > 0);
-    if (!ready_now() || s_mode_sent_enabled < 0) return;
-    if (s_mode_sent_enabled != (int)s_play_enabled || s_mode_sent_unplayed != unplayed) {
-        send_play_mode();
+    indicators_set_unplayed(s_play_enabled && inbox_store_queued_count() > 0);
+    battery_status_t battery;
+    battery_get(&battery);
+    indicators_set_low_battery(battery.level == BATTERY_LOW ||
+                               battery.level == BATTERY_CRITICAL);
+    if (!ready_now() || s_list_sent_version < 0) return;
+    if (s_list_sent_version != (int64_t)inbox_store_version() ||
+        s_list_sent_enabled != (int)s_play_enabled) {
+        send_playlist();
     }
 }
 
@@ -376,7 +396,6 @@ static void stop_receiving(void)
 {
     if (!rx_transfer_active()) return;
     rx_transfer_stop();
-    indicators_set_receiving(false);
 }
 
 /* MSG_BEGIN 通过后：确保续传点所在的块已擦除，然后发第一个 RX_ACK */
@@ -389,7 +408,6 @@ static void start_receiving(uint32_t id, uint32_t size, uint32_t resume, uint32_
         return;
     }
     rx_transfer_start(id, size, resume, window);
-    indicators_set_receiving(true);
     send_event(LL_EVT_RX_ACK, LL_OK, id, resume, 0);
     set_message("Receiving message #%lu", (unsigned long)id);
 }
@@ -402,11 +420,165 @@ static void rx_service(void)
         send_event(LL_EVT_RX_ACK, LL_OK, rx_transfer_msg_id(), ack, 0);
         break;
     case RX_POLL_IO_ERROR:
-        indicators_set_receiving(false);
         refuse(LL_IO_ERROR, rx_transfer_msg_id(), LL_MODULE_RX_TRANSFER, "Receive failed");
         break;
     default:
         break;
+    }
+}
+
+/* ---------------- 家人问候（规范 8.4） ---------------- */
+
+static void family_save(void)
+{
+    esp_err_t ret;
+    if (s_family.id != 0) {
+        ret = nvs_set_blob(s_nvs, KEY_FAMILY_HELLO, &s_family, sizeof(s_family));
+    } else {
+        ret = nvs_erase_key(s_nvs, KEY_FAMILY_HELLO);
+        if (ret == ESP_ERR_NVS_NOT_FOUND) ret = ESP_OK;
+    }
+    if (ret == ESP_OK) {
+        ret = s_family_result_count
+                  ? nvs_set_blob(s_nvs, KEY_FAMILY_RESULTS, s_family_results,
+                                 s_family_result_count * sizeof(family_result_t))
+                  : nvs_erase_key(s_nvs, KEY_FAMILY_RESULTS);
+        if (ret == ESP_ERR_NVS_NOT_FOUND) ret = ESP_OK;
+    }
+    if (ret == ESP_OK) ret = nvs_commit(s_nvs);
+    if (ret != ESP_OK) ESP_LOGE(TAG, "save family hello failed: %s", esp_err_to_name(ret));
+    s_family_saved_s = s_family.pending_s;
+}
+
+static void family_load(void)
+{
+    size_t size = sizeof(s_family);
+    if (nvs_get_blob(s_nvs, KEY_FAMILY_HELLO, &s_family, &size) != ESP_OK ||
+        size != sizeof(s_family)) {
+        s_family = (family_hello_t){0};
+    }
+    size = sizeof(s_family_results);
+    s_family_result_count =
+        nvs_get_blob(s_nvs, KEY_FAMILY_RESULTS, s_family_results, &size) == ESP_OK
+            ? size / sizeof(family_result_t)
+            : 0;
+    s_family_saved_s = s_family.pending_s;
+    if (s_family.id) {
+        ESP_LOGI(TAG, "family hello #%lu still waiting (%lu s)", (unsigned long)s_family.id,
+                 (unsigned long)s_family.pending_s);
+    }
+}
+
+/* 黄灯是否在呼吸期：每 15 分钟的前 5 分钟 */
+static bool family_lit(void)
+{
+    return s_family.id != 0 && s_family.pending_s % FAMILY_CYCLE_S < FAMILY_ON_S;
+}
+
+static void family_update_light(void)
+{
+    if (family_lit()) {
+        indicators_start_family_hello();
+    } else {
+        indicators_stop_family_hello();
+    }
+}
+
+static void send_family_result(const family_result_t *result)
+{
+    send_event(LL_EVT_APP_HELLO_RESULT, LL_OK, result->id, result->result, result->elapsed_s);
+}
+
+/* 结束待确认的问候，结果排队等 APP 确认 */
+static void family_finish(ll_hello_result_t result)
+{
+    if (s_family.id == 0) return;
+    if (s_family_result_count == FAMILY_RESULTS_MAX) {
+        memmove(&s_family_results[0], &s_family_results[1],
+                (FAMILY_RESULTS_MAX - 1) * sizeof(family_result_t));
+        s_family_result_count--;
+    }
+    s_family_results[s_family_result_count++] = (family_result_t){
+        .id = s_family.id, .result = result, .elapsed_s = s_family.pending_s,
+    };
+    set_message("Family hello #%lu %s", (unsigned long)s_family.id,
+                result == LL_HELLO_CONFIRMED ? "confirmed" : "timed out");
+    s_family = (family_hello_t){0};
+    family_save();
+    family_update_light();
+    s_family_inflight = 0;      /* 让结果尽快发出 */
+}
+
+/* 收到新的家人问候：替换掉还没确认的旧问候，重新开始计时 */
+static void family_start(uint32_t id)
+{
+    s_family = (family_hello_t){.id = id};
+    s_family_tick_us = esp_timer_get_time();
+    family_save();
+    family_update_light();
+    set_message("Family says hello (#%lu)", (unsigned long)id);
+}
+
+static void family_advance(uint32_t seconds)
+{
+    if (s_family.id == 0) return;
+    s_family.pending_s += seconds;
+    if (s_family.pending_s >= FAMILY_MAX_S) {
+        family_finish(LL_HELLO_TIMEOUT);
+        return;
+    }
+    if (s_family.pending_s - s_family_saved_s >= FAMILY_SAVE_PERIOD_S) family_save();
+    family_update_light();
+}
+
+/* 每秒调用：累计等待时间 */
+static void family_tick(void)
+{
+    const int64_t now = esp_timer_get_time();
+    if (s_family.id == 0) {
+        s_family_tick_us = now;
+        return;
+    }
+    const int64_t elapsed = now - s_family_tick_us;
+    if (elapsed < 1000000) return;
+    s_family_tick_us += elapsed / 1000000 * 1000000;
+    family_advance((uint32_t)(elapsed / 1000000));
+}
+
+/* 结果和上行 HELLO 一样可靠送达：一次处理最早的一条，每 5 秒重发，每轮 3 次，之后停 30 秒 */
+static void family_result_service(void)
+{
+    if (!ready_now() || s_family_result_count == 0) {
+        if (s_family_result_count == 0) s_family_inflight = 0;
+        return;
+    }
+    const family_result_t *oldest = &s_family_results[0];
+    const int64_t now = esp_timer_get_time();
+    if (s_family_inflight != oldest->id) {
+        s_family_inflight = oldest->id;
+        s_family_tries = 0;
+        s_family_next_us = now;
+    }
+    if (now < s_family_next_us) return;
+    if (s_family_tries < HELLO_ROUND_TRIES) {
+        send_family_result(oldest);
+        s_family_tries++;
+        s_family_next_us = now + HELLO_RETRY_US;
+    } else {
+        s_family_tries = 0;
+        s_family_next_us = now + HELLO_ROUND_PAUSE_US;
+    }
+}
+
+static void family_ack_result(uint32_t id)
+{
+    for (size_t i = 0; i < s_family_result_count; ++i) {
+        if (s_family_results[i].id != id) continue;
+        memmove(&s_family_results[i], &s_family_results[i + 1],
+                (s_family_result_count - i - 1) * sizeof(family_result_t));
+        s_family_result_count--;
+        family_save();
+        return;
     }
 }
 
@@ -421,8 +593,8 @@ static void reset_session(void)
     s_outbox_head = 0;
     s_outbox_count = 0;
     s_hello_inflight = 0;
-    s_mode_sent_enabled = -1;
-    s_mode_sent_unplayed = -1;
+    s_list_sent_version = -1;
+    s_list_sent_enabled = -1;
     if (audio_transfer_active()) audio_transfer_stop();
     if (s_state == LL_STATE_UPLOADING) set_state(LL_STATE_CLIP_PENDING);
     stop_receiving();   /* 接收中的留言保留，重连后用 MSG_BEGIN 续传 */
@@ -438,7 +610,7 @@ static void handle_link_changed(void)
     if (!link.authorized) reset_session();
 }
 
-/* 握手成功后：状态、全部未确认的 HELLO、一个待发片段的元数据、PLAY_MODE */
+/* 握手成功后：状态、未确认的 HELLO、待发片段的元数据、问候结果、播放列表 */
 static void send_session_snapshot(void)
 {
     send_status();
@@ -447,7 +619,13 @@ static void send_session_snapshot(void)
         send_hello(&record);
     }
     send_clip_meta();
-    send_play_mode();
+    for (size_t i = 0; i < s_family_result_count; ++i) send_family_result(&s_family_results[i]);
+    if (s_family_result_count) {
+        s_family_inflight = s_family_results[0].id;
+        s_family_tries = 1;
+        s_family_next_us = esp_timer_get_time() + HELLO_RETRY_US;
+    }
+    send_playlist();
     if (event_store_get(0, &record)) {
         s_hello_inflight = record.id;
         s_hello_tries = 1;
@@ -492,8 +670,7 @@ typedef enum {
     FOLLOW_COMMITTED,
     FOLLOW_RX_START,
     FOLLOW_MSG_STORED,
-    FOLLOW_INBOX_LIST,
-    FOLLOW_PLAY_MODE,
+    FOLLOW_PLAYLIST,
 } follow_up_t;
 
 static tx_entry_t *tx_cache_find(uint16_t tx_id)
@@ -596,7 +773,7 @@ static void handle_control(const uint8_t *frame)
                 result.status = LL_BAD_ARGUMENT;
             } else if (event_store_ack(control.object_id)) {
                 /* 绿灯只表示 APP 已在本地持久化这条问候 */
-                indicators_notify_hello_acked();
+                indicators_notify_success();
                 set_message("HELLO #%lu acked by APP", (unsigned long)control.object_id);
             }
             /* 重复确认：事件已删除，照样回 OK，不重复业务 */
@@ -630,6 +807,7 @@ static void handle_control(const uint8_t *frame)
                     audio_transfer_stop();
                     set_state(LL_STATE_IDLE);
                     recorder_request_erase();
+                    indicators_notify_success();    /* 录音已交付给 APP */
                     set_message("Clip #%lu delivered to APP", (unsigned long)clip.id);
                 }
                 follow_up = FOLLOW_COMMITTED;
@@ -660,20 +838,19 @@ static void handle_control(const uint8_t *frame)
             break;
 
         /* ---- 下行 ---- */
-        case LL_OP_SET_UNREAD:
-            if (control.arg0 > 1) {
-                result.status = LL_BAD_ARGUMENT;
-            } else {
-                result.status = inbox_store_set_played(control.object_id, control.arg0 == 0);
-            }
-            break;
-
         case LL_OP_APP_HELLO:
             if (control.object_id == 0) {
                 result.status = LL_BAD_ARGUMENT;
             } else {
-                indicators_start_family_hello();
-                set_message("Family says hello (#%lu)", (unsigned long)control.object_id);
+                family_start(control.object_id);
+            }
+            break;
+
+        case LL_OP_ACK_HELLO_RESULT:
+            if (control.object_id == 0) {
+                result.status = LL_BAD_ARGUMENT;
+            } else {
+                family_ack_result(control.object_id);   /* 重复确认照样回 OK */
             }
             break;
 
@@ -692,7 +869,6 @@ static void handle_control(const uint8_t *frame)
             const inbox_begin_result_t begin =
                 inbox_store_begin(control.object_id, control.arg0, control.arg1);
             result.status = begin.status;
-            if (begin.evicted) stop_if_playing_deleted();
             if (begin.status != LL_OK) break;
             if (begin.already_stored) {
                 follow_up = FOLLOW_MSG_STORED;
@@ -727,16 +903,29 @@ static void handle_control(const uint8_t *frame)
             break;
 
         case LL_OP_MSG_LIST:
-            follow_up = FOLLOW_INBOX_LIST;
+            follow_up = FOLLOW_PLAYLIST;
+            break;
+
+        case LL_OP_MSG_MOVE:
+            result.status = inbox_store_move(control.object_id, control.arg0, control.arg1);
+            if (result.status == LL_OK) {
+                set_message("Message #%lu moved to %lu", (unsigned long)control.object_id,
+                            (unsigned long)control.arg0 + 1);
+            }
+            /* 版本号对不上：把最新列表推给 APP，让它重新调整 */
+            if (result.status == LL_STALE_LIST) follow_up = FOLLOW_PLAYLIST;
             break;
 
         case LL_OP_MSG_DELETE: {
             if (rx_transfer_active() && rx_transfer_msg_id() == control.object_id) {
                 stop_receiving();
             }
+            /* 正在播放的留言被删除：先停止播放 */
+            if (s_play_token != 0 && (control.object_id == 0 || control.object_id == s_play_msg)) {
+                stop_playback_with_reason(LL_PLAY_END_DELETED);
+            }
             uint32_t deleted = 0;
             result.status = inbox_store_delete(control.object_id, &deleted);
-            stop_if_playing_deleted();
             break;
         }
 
@@ -746,7 +935,7 @@ static void handle_control(const uint8_t *frame)
             } else {
                 s_play_enabled = control.arg0 == 1;
                 save_play_enabled();
-                follow_up = FOLLOW_PLAY_MODE;
+                follow_up = FOLLOW_PLAYLIST;
                 set_message("Short-press play %s", s_play_enabled ? "ON" : "OFF");
             }
             break;
@@ -790,11 +979,8 @@ static void handle_control(const uint8_t *frame)
     case FOLLOW_MSG_STORED:
         send_event(LL_EVT_MSG_STORED, LL_OK, control.object_id, follow_arg0, follow_arg1);
         break;
-    case FOLLOW_INBOX_LIST:
-        send_inbox_list();
-        break;
-    case FOLLOW_PLAY_MODE:
-        send_play_mode();
+    case FOLLOW_PLAYLIST:
+        send_playlist();
         break;
     default:
         break;
@@ -817,7 +1003,6 @@ static void handle_hello_press(void)
         return;
     }
     set_message("HELLO #%lu saved", (unsigned long)record.id);
-    hint_low_battery();
     /* 已连接时由 hello_service() 在下一个节拍发出，未连接则留到重连后补发 */
 }
 
@@ -837,12 +1022,17 @@ static bool finish_interrupted(ll_play_end_t reason)
     return true;
 }
 
-/* 按键2短按：播放（开发规范 5.4） */
+/* 按键2短按（开发规范 5.4）：播放中则停止（留言保留）；否则播放列表第 1 条 */
 static void handle_voice_short(void)
 {
-    const bool was_playing = finish_interrupted(LL_PLAY_END_SKIPPED);
-    if (!s_play_enabled || s_state == LL_STATE_RECORDING || s_state == LL_STATE_FINALIZING) {
-        if (!was_playing) indicators_notify_no_message();
+    if (finish_interrupted(LL_PLAY_END_STOPPED)) {
+        set_message("Playback stopped, message kept");
+        return;
+    }
+    if (s_state == LL_STATE_RECORDING || s_state == LL_STATE_FINALIZING) return;
+    if (!s_play_enabled) {
+        if (s_audio_ok) player_ding();      /* 短按播放关闭：只响一声 */
+        set_message("Short-press play is OFF");
         return;
     }
     if (!s_audio_ok) {
@@ -854,14 +1044,10 @@ static void handle_voice_short(void)
         return;
     }
     inbox_msg_t message;
-    if (inbox_store_next_unplayed(&message)) {
-        start_playback(&message, false);
-    } else if (was_playing) {
-        set_message("Playback stopped");    /* 当前留言停止，没有下一条 */
-    } else if (inbox_store_latest_played(&message)) {
-        start_playback(&message, true);     /* 没有未播放的：重播最近一条 */
+    if (inbox_store_head(&message)) {
+        start_playback(&message);
     } else {
-        indicators_notify_no_message();
+        player_ding();      /* 列表为空：只响“叮”一声，不亮灯 */
         set_message("No message to play");
     }
 }
@@ -924,14 +1110,15 @@ static void handle_button(button_event_t event, int64_t time_us)
     };
     ESP_LOGI(TAG, "%s", names[event]);
 
-    /* 家人问候提示中，任一按键都会结束黄色闪烁，按键功能照常执行 */
-    if (event == BUTTON_EVT_HELLO_PRESS || event == BUTTON_EVT_VOICE_DOWN) {
-        indicators_stop_family_hello();
-    }
-
     switch (event) {
     case BUTTON_EVT_HELLO_PRESS:
-        handle_hello_press();
+        /* 黄灯呼吸时按 HELLO 键是“确认收到家人问候”，不再发 HELLO；
+         * 暂停期灯是灭的，老人看不到提示，此时按键照常发 HELLO */
+        if (family_lit()) {
+            family_finish(LL_HELLO_CONFIRMED);
+        } else {
+            handle_hello_press();
+        }
         break;
     case BUTTON_EVT_VOICE_DOWN:
         handle_voice_down();
@@ -986,7 +1173,6 @@ static void handle_recorder(const recorder_event_t *event)
             set_state(LL_STATE_IDLE);
             refuse(event->status, event->clip_id, LL_MODULE_RECORDER, "Clip dropped");
         }
-        hint_low_battery();
         break;
 
     case RECORDER_EVT_SLOT_READY:
@@ -1054,7 +1240,6 @@ static void debug_add_tone(uint32_t duration_ms)
         set_message("Tone refused: status %d", begin.status);
         return;
     }
-    if (begin.evicted) stop_if_playing_deleted();
     esp_err_t ret = ESP_OK;
     for (uint32_t offset = 0; offset < size && ret == ESP_OK; offset += sizeof(chunk)) {
         const uint32_t len = size - offset < sizeof(chunk) ? size - offset : sizeof(chunk);
@@ -1074,14 +1259,17 @@ static void debug_add_tone(uint32_t duration_ms)
 
 static void debug_list_inbox(void)
 {
-    static const char *const states[] = {"receiving", "unplayed", "played"};
+    static const char *const states[] = {"receiving", "queued", "playing"};
     inbox_msg_t messages[INBOX_MAX_MSGS];
     const size_t count = inbox_store_list(messages, INBOX_MAX_MSGS);
-    ESP_LOGI(TAG, "inbox: %u messages, play %s", (unsigned)count,
-             s_play_enabled ? "ON" : "OFF");
+    ESP_LOGI(TAG, "playlist v%lu: %u messages, play %s", (unsigned long)inbox_store_version(),
+             (unsigned)count, s_play_enabled ? "ON" : "OFF");
     for (size_t i = 0; i < count; ++i) {
-        ESP_LOGI(TAG, "  #%lu %lu bytes %s (%lu received)", (unsigned long)messages[i].id,
-                 (unsigned long)messages[i].size, states[messages[i].state],
+        const bool playing = s_play_token != 0 && messages[i].id == s_play_msg;
+        ESP_LOGI(TAG, "  %u. #%lu %lu bytes %s (%lu received)", (unsigned)i + 1,
+                 (unsigned long)messages[i].id,
+                 (unsigned long)messages[i].size,
+                 states[playing ? LL_MSG_PLAYING : messages[i].state],
                  (unsigned long)messages[i].received);
     }
 }
@@ -1105,7 +1293,10 @@ static void do_factory_reset(void)
     recorder_request_erase();
     s_play_enabled = true;
     save_play_enabled();
-    indicators_stop_family_hello();
+    s_family = (family_hello_t){0};
+    s_family_result_count = 0;
+    family_save();
+    family_update_light();
     reset_session();
     set_state(LL_STATE_IDLE);
     set_message("Factory reset done");
@@ -1125,14 +1316,16 @@ static void update_snapshot(void)
     snapshot.play_enabled = s_play_enabled;
     inbox_msg_t messages[INBOX_MAX_MSGS];
     snapshot.inbox_count = (uint8_t)inbox_store_list(messages, INBOX_MAX_MSGS);
-    snapshot.inbox_unplayed = inbox_store_unplayed_count();
+    snapshot.inbox_unplayed = inbox_store_queued_count();
     snapshot.playing_msg = s_play_token ? s_play_msg : 0;
     if (rx_transfer_active()) {
         snapshot.rx_msg = rx_transfer_msg_id();
         snapshot.rx_received = rx_transfer_received();
         snapshot.rx_size = rx_transfer_size();
     }
-    snapshot.family_hello = indicators_family_hello_active();
+    snapshot.family_hello = s_family.id != 0;
+    snapshot.family_hello_lit = family_lit();
+    snapshot.family_hello_s = s_family.pending_s;
     memcpy(snapshot.message, s_message, sizeof(snapshot.message));
 
     xSemaphoreTake(s_snapshot_lock, portMAX_DELAY);
@@ -1175,6 +1368,10 @@ static void controller_task(void *arg)
             case APP_EVT_DEBUG_INBOX:
                 debug_list_inbox();
                 break;
+            case APP_EVT_DEBUG_FAMILY:
+                family_advance(event.value);
+                set_message("Family hello timer +%lus", (unsigned long)event.value);
+                break;
             case APP_EVT_RX_WAKE:
                 break;      /* 下面的 rx_service() 会处理数据包 */
             }
@@ -1182,7 +1379,8 @@ static void controller_task(void *arg)
 
         rx_service();
         hello_service();
-        play_mode_service();
+        family_result_service();
+        playlist_service();
         outbox_pump();
         upload_service();
 
@@ -1190,6 +1388,7 @@ static void controller_task(void *arg)
         if (now - last_second >= pdMS_TO_TICKS(1000)) {
             last_second = now;
             ble_service_tick();
+            family_tick();
             handle_link_changed();
         }
         if (now - last_snapshot >= pdMS_TO_TICKS(100)) {
@@ -1270,6 +1469,8 @@ esp_err_t app_controller_start(void)
     if (ret != ESP_OK) return ret;
     uint8_t play = 1;
     if (nvs_get_u8(s_nvs, KEY_PLAY_ENABLED, &play) == ESP_OK) s_play_enabled = play != 0;
+    family_load();
+    s_family_tick_us = esp_timer_get_time();
 
     ret = event_store_init();
     if (ret == ESP_OK) ret = clip_store_init();
@@ -1277,6 +1478,7 @@ esp_err_t app_controller_start(void)
     if (ret == ESP_OK) ret = rx_transfer_init();
     if (ret == ESP_OK) ret = indicators_init();
     if (ret != ESP_OK) return ret;
+    family_update_light();      /* 重启前还没确认的家人问候继续提示 */
 
     /* 电池采样失败不影响其余功能，电量按“未知”上报 */
     if (battery_init() != ESP_OK) ESP_LOGW(TAG, "battery monitor unavailable");
@@ -1325,6 +1527,12 @@ void app_controller_factory_reset(void)
 void app_controller_debug_add_tone(uint32_t duration_ms)
 {
     const app_event_t event = {.type = APP_EVT_DEBUG_TONE, .value = duration_ms};
+    xQueueSend(s_queue, &event, pdMS_TO_TICKS(100));
+}
+
+void app_controller_debug_advance_family_hello(uint32_t seconds)
+{
+    const app_event_t event = {.type = APP_EVT_DEBUG_FAMILY, .value = seconds};
     xQueueSend(s_queue, &event, pdMS_TO_TICKS(100));
 }
 

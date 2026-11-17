@@ -34,3 +34,7 @@ esp_err_t player_play(uint32_t msg_id, uint32_t size, uint32_t token);
 bool player_stop(uint32_t *played_ms);
 
 bool player_active(void);
+
+/* 播放内置的“叮”提示音（约 0.4 秒，收件箱为空时短按使用）。不阻塞、不回调；
+ * 正在播放时忽略。之后调用 player_play() 前要先 player_stop() */
+void player_ding(void);

@@ -165,21 +165,21 @@ static void show_status(const app_snapshot_t *s)
     /* 下行：正在接收 / 正在播放 / 收件箱概况 */
     if (s->rx_msg != 0 && s->rx_size > 0)
     {
-        snprintf(text, sizeof(text), "Msg #%lu receiving %lu%%  inbox %u",
+        snprintf(text, sizeof(text), "Msg #%lu receiving %lu%%  list %u",
                  (unsigned long)s->rx_msg,
                  (unsigned long)((uint64_t)s->rx_received * 100 / s->rx_size),
-                 s->inbox_count);
+                 s->inbox_unplayed);
     }
     else if (s->playing_msg != 0)
     {
-        snprintf(text, sizeof(text), "Msg #%lu PLAYING  unplayed %u",
+        snprintf(text, sizeof(text), "Msg #%lu PLAYING  list %u",
                  (unsigned long)s->playing_msg, s->inbox_unplayed);
     }
     else
     {
-        snprintf(text, sizeof(text), "Inbox %u, unplayed %u  play %s%s", s->inbox_count,
-                 s->inbox_unplayed, s->play_enabled ? "ON" : "OFF",
-                 s->family_hello ? "  HI!" : "");
+        snprintf(text, sizeof(text), "List %u  play %s%s", s->inbox_unplayed,
+                 s->play_enabled ? "ON" : "OFF",
+                 !s->family_hello ? "" : s->family_hello_lit ? "  HI!" : "  hi(pause)");
     }
     show_line(LINE_INBOX, text);
 }

@@ -10,28 +10,22 @@
 
 #define FAULT_BLINK_MS          100     /* 亮 100 ms、灭 100 ms，共 3 次 */
 #define FAULT_BLINK_COUNT       3
-#define HELLO_ACK_MS            300
-#define FAMILY_HELLO_MS         30000
-#define FAMILY_BLINK_MS         250
-#define NO_MESSAGE_MS           300
-#define LOW_BATTERY_MS          200
-#define PAIRING_BLINK_MS        250
-#define IDLE_BLINK_PERIOD_MS    5000
-#define IDLE_BLINK_ON_MS        100
-#define UNPLAYED_PERIOD_MS      5000
-#define UNPLAYED_ON_MS          300
+#define SUCCESS_MS              300
+#define UNPLAYED_BLINK_MS       500     /* 黄色闪烁：亮 0.5 秒、灭 0.5 秒 */
+#define PAIRING_BLINK_MS        250     /* 蓝色闪烁：亮 0.25 秒、灭 0.25 秒 */
 #define BREATH_PERIOD_MS        2000
-#define BREATH_MIN              40
+#define BREATH_MIN              24
 #define BREATH_STEP             16      /* 呼吸亮度的量化步长，减少重绘次数 */
-#define PLAYING_LEVEL           120     /* 播放中白色的亮度 */
+#define PLAYING_LEVEL           160     /* 播放中白色的亮度 */
+#define IDLE_BLUE_LEVEL         120     /* 未连接时蓝色常亮的亮度 */
 
 static volatile bool s_recording;
-static volatile bool s_uploading;
-static volatile bool s_receiving;
 static volatile bool s_playing;
 static volatile bool s_unplayed;
+static volatile bool s_low_battery;
 static volatile bool s_connected;
 static volatile bool s_pairing;
+static volatile bool s_family_hello;
 
 /* 一次性效果：记录开始时刻（32 位毫秒，读写是原子的）和是否仍在进行 */
 typedef struct {
@@ -40,10 +34,7 @@ typedef struct {
 } effect_t;
 
 static effect_t s_fault;
-static effect_t s_hello_ack;
-static effect_t s_family_hello;
-static effect_t s_no_message;
-static effect_t s_low_battery;
+static effect_t s_success;
 
 static uint32_t now_ms(void)
 {
@@ -68,13 +59,13 @@ static int effect_age(effect_t *effect, uint32_t now, uint32_t duration_ms)
     return (int)age;
 }
 
+/* 三角波呼吸，返回 BREATH_MIN..255 */
 static uint8_t breath_level(uint32_t now)
 {
-    /* 三角波呼吸 */
     const int phase = (int)(now % BREATH_PERIOD_MS);
     const int half = BREATH_PERIOD_MS / 2;
     const int ramp = phase < half ? phase : BREATH_PERIOD_MS - phase;
-    int level = BREATH_MIN + (255 - BREATH_MIN) * ramp / half;
+    const int level = BREATH_MIN + (255 - BREATH_MIN) * ramp / half;
     return (uint8_t)(level / BREATH_STEP * BREATH_STEP);
 }
 
@@ -85,40 +76,30 @@ static void indicators_task(void *arg)
         uint8_t r = 0, g = 0, b = 0;
 
         const int fault_age = effect_age(&s_fault, now, 2 * FAULT_BLINK_MS * FAULT_BLINK_COUNT);
-        const bool hello_ack = effect_age(&s_hello_ack, now, HELLO_ACK_MS) >= 0;
-        const int family_age = effect_age(&s_family_hello, now, FAMILY_HELLO_MS);
-        const bool no_message = effect_age(&s_no_message, now, NO_MESSAGE_MS) >= 0;
-        const bool low_battery = effect_age(&s_low_battery, now, LOW_BATTERY_MS) >= 0;
+        const bool success = effect_age(&s_success, now, SUCCESS_MS) >= 0;
         if (fault_age >= 0) {
             if ((fault_age / FAULT_BLINK_MS) % 2 == 0) r = 255;
         } else if (s_recording) {
-            r = 255;
+            /* 录音由红色小灯表示，RGB 熄灭 */
         } else if (s_playing) {
             r = g = b = PLAYING_LEVEL;
-        } else if (hello_ack) {
+        } else if (success) {
             g = 255;
-        } else if (no_message) {
-            r = g = b = 255;
-        } else if (family_age >= 0) {
-            if ((family_age / FAMILY_BLINK_MS) % 2 == 0) {
+        } else if (s_family_hello) {
+            const uint8_t level = breath_level(now);
+            r = level;
+            g = (uint8_t)(level * 200 / 255);
+        } else if (s_unplayed) {
+            if ((now / UNPLAYED_BLINK_MS) % 2 == 0) {
                 r = 255;
                 g = 200;
             }
-        } else if (s_uploading || s_receiving) {
-            b = breath_level(now);
-        } else if (s_unplayed && now % UNPLAYED_PERIOD_MS < UNPLAYED_ON_MS) {
-            r = 180;
-            b = 255;
-        } else if (low_battery) {
-            r = 255;
-            g = 140;
+        } else if (s_low_battery) {
+            r = breath_level(now);
         } else if (s_pairing) {
-            if ((now / PAIRING_BLINK_MS) % 2 == 0) {
-                g = 255;
-                b = 255;
-            }
+            if ((now / PAIRING_BLINK_MS) % 2 == 0) b = 255;
         } else if (!s_connected) {
-            if (now % IDLE_BLINK_PERIOD_MS < IDLE_BLINK_ON_MS) b = 255;
+            b = IDLE_BLUE_LEVEL;
         }
         board_rgb_set(r, g, b);
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
@@ -140,16 +121,6 @@ void indicators_set_recording(bool on)
     board_rec_led_set(on);      /* 录音灯不等下一个节拍，立即生效 */
 }
 
-void indicators_set_uploading(bool on)
-{
-    s_uploading = on;
-}
-
-void indicators_set_receiving(bool on)
-{
-    s_receiving = on;
-}
-
 void indicators_set_playing(bool on)
 {
     s_playing = on;
@@ -158,6 +129,11 @@ void indicators_set_playing(bool on)
 void indicators_set_unplayed(bool on)
 {
     s_unplayed = on;
+}
+
+void indicators_set_low_battery(bool on)
+{
+    s_low_battery = on;
 }
 
 void indicators_set_connected(bool on)
@@ -170,9 +146,9 @@ void indicators_set_pairing(bool on)
     s_pairing = on;
 }
 
-void indicators_notify_hello_acked(void)
+void indicators_notify_success(void)
 {
-    effect_start(&s_hello_ack);
+    effect_start(&s_success);
 }
 
 void indicators_notify_fault(void)
@@ -180,27 +156,17 @@ void indicators_notify_fault(void)
     effect_start(&s_fault);
 }
 
-void indicators_notify_low_battery(void)
-{
-    effect_start(&s_low_battery);
-}
-
-void indicators_notify_no_message(void)
-{
-    effect_start(&s_no_message);
-}
-
 void indicators_start_family_hello(void)
 {
-    effect_start(&s_family_hello);
+    s_family_hello = true;
 }
 
 void indicators_stop_family_hello(void)
 {
-    s_family_hello.active = false;
+    s_family_hello = false;
 }
 
 bool indicators_family_hello_active(void)
 {
-    return effect_age(&s_family_hello, now_ms(), FAMILY_HELLO_MS) >= 0;
+    return s_family_hello;
 }

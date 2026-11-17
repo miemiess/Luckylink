@@ -42,8 +42,8 @@ OP_START_UPLOAD = 0x11
 OP_AUDIO_ACK = 0x12
 OP_COMMIT_CLIP = 0x13
 OP_PAUSE_UPLOAD = 0x14
-OP_SET_UNREAD = 0x20
 OP_APP_HELLO = 0x21
+OP_ACK_HELLO_RESULT = 0x22
 OP_PING = 0x30
 OP_MSG_BEGIN = 0x40
 OP_MSG_COMMIT = 0x41
@@ -51,6 +51,7 @@ OP_MSG_ABORT = 0x42
 OP_MSG_LIST = 0x43
 OP_MSG_DELETE = 0x44
 OP_SET_PLAY_MODE = 0x45
+OP_MSG_MOVE = 0x46
 
 EVT_COMMAND_RESULT = 0x80
 EVT_STATUS = 0x81
@@ -65,20 +66,22 @@ EVT_PLAYBACK_FINISHED = 0x89
 EVT_RX_ACK = 0x8A
 EVT_MSG_STORED = 0x8B
 EVT_INBOX_ITEM = 0x8C
-EVT_PLAY_MODE = 0x8D
+EVT_PLAYLIST = 0x8D
+EVT_APP_HELLO_RESULT = 0x8E
 EVT_ERROR = 0x8F
 MODULE_RX_TRANSFER = 7
 
 STATUS_NAMES = [
     "OK", "BAD_VERSION", "BAD_LENGTH", "BAD_ARGUMENT", "UNAUTHORIZED", "BUSY", "NO_SPACE",
     "NOT_FOUND", "BAD_OFFSET", "CRC_MISMATCH", "IO_ERROR", "TOO_SHORT", "LOW_BATTERY",
-    "UNSUPPORTED", "NOT_READY", "TIMEOUT",
+    "UNSUPPORTED", "NOT_READY", "TIMEOUT", "STALE_LIST",
 ]
 STATE_NAMES = ["BOOT", "IDLE", "RECORDING", "FINALIZING", "CLIP_PENDING", "UPLOADING", "FAULT"]
 BATTERY_NAMES = ["未知", "正常", "低", "严重低"]
 STOP_REASONS = ["松开按键", "录满 30 秒", "出错"]
-PLAY_END_REASONS = ["播完", "短按跳过", "长按录音打断", "出错", "被删除"]
-MSG_STATES = ["接收中", "未播放", "已播放"]
+PLAY_END_REASONS = ["播完（已从列表删除）", "短按停止（保留）", "长按录音打断（保留）", "出错（保留）",
+                    "被删除"]
+MSG_STATES = ["接收中", "排队中", "正在播放"]
 
 CONTROL_TIMEOUT_S = 2.0
 CONTROL_RETRIES = 3
@@ -133,6 +136,13 @@ def selftest() -> bool:
         "0221040005000000000000000000000000000000"))
     checks.append(encode_control(OP_MSG_BEGIN, 5, 3, 32000, 0x12345678, 8) == bytes.fromhex(
         "0240050003000000007d00007856341208000000"))
+    checks.append(encode_control(OP_ACK_HELLO_RESULT, 8, object_id=5) == bytes.fromhex(
+        "0222080005000000000000000000000000000000"))
+    result = decode_event(bytes.fromhex("028e000009000000050000000000000078000000"))
+    checks.append((result["type"], result["object_id"], result["arg0"], result["arg1"])
+                  == (EVT_APP_HELLO_RESULT, 5, 0, 120))
+    checks.append(encode_control(OP_MSG_MOVE, 9, 3, 0, 12) == bytes.fromhex(
+        "024609000300000000000000" "0c00000000000000"))
     checks.append(encode_control(OP_SET_PLAY_MODE, 6, arg0=1) == bytes.fromhex(
         "0245060000000000010000000000000000000000"))
     checks.append(encode_control(OP_MSG_COMMIT, 7, 3, 32000, 0x12345678) == bytes.fromhex(
@@ -325,6 +335,9 @@ class Session:
         self.rx_busy = False        # 设备开始录音，要求停止下行发送
         self.downlink_task = None
         self.rx_write_count = 0
+        self.list_items = []        # 正在接收的 INBOX_ITEM，收到 PLAYLIST 时打印
+        self.list_version = None
+        self.pending_moves = []     # --move 指定的调序，拿到列表版本号后执行
         self.rx_stale_acks = 0      # 收到的“连续点没前进”的 RX_ACK 次数
 
     # ---- 控制请求：串行发送，按 tx_id 配对 COMMAND_RESULT，超时重发同一报文 ----
@@ -439,10 +452,16 @@ class Session:
         if self.args.app_hello and not getattr(self.args, "_hello_sent", False):
             result = await self.request(OP_APP_HELLO, object_id=int(time.time()))
             self.args._hello_sent = result["status"] == 0
-            print(f"向挂坠打招呼：{status_name(result['status'])}（挂坠应黄色闪烁）")
-        if self.args.delete_played:
+            print(f"向挂坠打招呼：{status_name(result['status'])}（挂坠黄色呼吸，老人按 HELLO 键确认）")
+        if self.args.clear_list:
             result = await self.request(OP_MSG_DELETE, object_id=0)
-            print(f"删除挂坠上已播放的留言：{status_name(result['status'])}")
+            print(f"清空挂坠播放列表：{status_name(result['status'])}")
+        for msg_id in self.args.delete or []:
+            result = await self.request(OP_MSG_DELETE, object_id=msg_id)
+            print(f"删除留言 #{msg_id}：{status_name(result['status'])}")
+        if not getattr(self.args, "_moves_queued", False):
+            self.args._moves_queued = True
+            self.pending_moves = [tuple(m) for m in (self.args.move or [])]
         await self.request(OP_MSG_LIST)
 
         # 命令行指定的留言只在第一次连接时加入发件箱，之后断线重连从发件箱续传
@@ -494,19 +513,38 @@ class Session:
         elif kind == EVT_MSG_STORED:
             print(f"挂坠已保存留言 #{obj}（{arg0 / 32000:.1f} 秒）")
         elif kind == EVT_INBOX_ITEM:
-            state = MSG_STATES[arg1 & 0xFF] if (arg1 & 0xFF) < len(MSG_STATES) else str(arg1)
-            print(f"  [收件箱] 留言 #{obj}：{arg0 / 32000:.1f} 秒，{state}")
-            if (arg1 & 0xFF) == 2:
-                self.store.update_message(obj, state="played")
-        elif kind == EVT_PLAY_MODE:
-            print(f"[挂坠] 短按播放 {'开' if arg0 else '关'}，未播放留言 {arg1} 条")
+            self.list_items.append((obj, arg0, arg1 & 0xFF, (arg1 >> 8) & 0xFF))
+        elif kind == EVT_APP_HELLO_RESULT:
+            minutes = arg1 / 60
+            if arg0 == 0:
+                print(f"\n>>> 老人确认收到了你的问候 #{obj}（等了 {minutes:.1f} 分钟）\n")
+            else:
+                print(f"\n>>> 你的问候 #{obj} 12 小时内没有被确认，挂坠已自动取消\n")
+            result = await self.request(OP_ACK_HELLO_RESULT, object_id=obj)
+            if result["status"] != 0:
+                print(f"  确认问候结果 #{obj} 失败：{status_name(result['status'])}")
+        elif kind == EVT_PLAYLIST:
+            # 列表结束标记：前面的 INBOX_ITEM 就是挂坠当前的完整列表（以挂坠为准）
+            self.list_version = obj
+            print(f"[播放列表 v{obj}] 短按播放{'开' if arg0 else '关'}，共 {arg1} 条")
+            for msg_id, size, state, position in self.list_items:
+                name = MSG_STATES[state] if state < len(MSG_STATES) else str(state)
+                where = "  -" if position == 0xFF else f"{position + 1:3d}"
+                print(f"  {where}. 留言 #{msg_id}：{size / 32000:.1f} 秒，{name}")
+            self.list_items = []
+            if self.pending_moves:
+                msg_id, position = self.pending_moves.pop(0)
+                result = await self.request(OP_MSG_MOVE, object_id=msg_id, arg0=position - 1, arg1=obj)
+                print(f"把留言 #{msg_id} 移到第 {position} 位：{status_name(result['status'])}")
+                if result["status"] == 16:
+                    self.pending_moves.insert(0, (msg_id, position))   # 挂坠会推送新列表，再试一次
         elif kind == EVT_PLAYBACK_STARTED:
-            replay = "重播" if arg1 & 0x100 else "播放"
-            print(f">>> 挂坠开始{replay}留言 #{obj}（{arg0 / 1000:.1f} 秒），还有 {arg1 & 0xFF} 条未播放")
-            self.store.update_message(obj, state="played")
+            print(f">>> 挂坠开始播放留言 #{obj}（{arg0 / 1000:.1f} 秒），列表共 {arg1} 条")
         elif kind == EVT_PLAYBACK_FINISHED:
             reason = PLAY_END_REASONS[arg1] if arg1 < len(PLAY_END_REASONS) else str(arg1)
             print(f"挂坠留言 #{obj} 播放结束：{reason}，播放了 {arg0 / 1000:.1f} 秒")
+            if arg1 == 0:
+                self.store.update_message(obj, state="played")
         elif kind == EVT_ERROR:
             print(f"设备提示：{status_name(event['status'])}（模块 {arg0}，对象 {obj}）")
         else:
@@ -522,9 +560,9 @@ class Session:
         print(f"[状态] {state_text}，电池 {battery}（{BATTERY_NAMES[level]}，电量 {percent_text}），"
               f"待传片段：{'#' + str(clip_id) if bits & (1 << 18) else '无'}，"
               f"未确认问候：{'有' if bits & (1 << 19) else '无'}，"
-              f"未播放留言 {(bits >> 24) & 0xFF} 条，短按播放{'开' if bits & (1 << 21) else '关'}"
+              f"播放列表 {(bits >> 24) & 0xFF} 条，短按播放{'开' if bits & (1 << 21) else '关'}"
               f"{'，正在播放' if bits & (1 << 22) else ''}{'，正在接收留言' if bits & (1 << 20) else ''}"
-              f"{'，家人问候提示中' if bits & (1 << 23) else ''}")
+              f"{'，家人问候待确认' if bits & (1 << 23) else ''}")
 
     # ---- 录音下载 ----
 
@@ -825,7 +863,7 @@ def main() -> int:
     parser.add_argument("--drop-every", type=int, default=0,
                         help="故障注入：每 N 个音频包丢弃 1 个，用来测试重传")
     parser.add_argument("--selftest", action="store_true", help="只自检协议编解码")
-    parser.add_argument("--app-hello", action="store_true", help="连接后向挂坠打招呼（黄色闪烁）")
+    parser.add_argument("--app-hello", action="store_true", help="连接后向挂坠打招呼（黄色呼吸）")
     parser.add_argument("--send", action="append", metavar="WAV",
                         help="把 16 位 PCM WAV 作为留言下发到挂坠，可重复")
     parser.add_argument("--send-list", metavar="JSON",
@@ -834,8 +872,12 @@ def main() -> int:
                         help="下发一段 MS 毫秒的测试音留言，可重复")
     parser.add_argument("--play-mode", choices=["on", "off"],
                         help="设置挂坠按键2短按播放开关")
-    parser.add_argument("--delete-played", action="store_true",
-                        help="连接后删除挂坠上全部已播放的留言")
+    parser.add_argument("--clear-list", action="store_true",
+                        help="连接后清空挂坠的播放列表（删除全部留言）")
+    parser.add_argument("--delete", action="append", type=int, metavar="ID",
+                        help="连接后删除挂坠列表里的某条留言，可重复")
+    parser.add_argument("--move", action="append", type=int, nargs=2, metavar=("ID", "POS"),
+                        help="把留言 ID 移到播放列表第 POS 位（从 1 开始），可重复")
     args = parser.parse_args()
 
     for stream in (sys.stdout, sys.stderr):

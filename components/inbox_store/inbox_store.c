@@ -10,6 +10,7 @@
 
 #define NVS_NAMESPACE           "ll_inbox"
 #define KEY_INDEX               "index"
+#define KEY_VERSION             "ver"
 #define KEY_MAX_ID              "max_id"
 #define KEY_RX_OFFSET           "rx_off"
 #define KEY_TOMBSTONES          "tombs"
@@ -19,13 +20,14 @@
 #define MAX_BLOCKS              32
 #define BLOCKS_PER_MSG          ((LL_AUDIO_MAX_BYTES + BLOCK_SIZE - 1) / BLOCK_SIZE)
 #define READBACK_CHUNK          1024
+#define LEGACY_STATE_PLAYED     2       /* 旧固件的“已播放”状态，升级后视为已删除 */
 
-/* 存入 NVS 的索引项 */
+/* 存入 NVS 的索引项。数组顺序就是播放顺序，接收中的留言排在最后 */
 typedef struct {
     uint32_t id;
     uint32_t size;
     uint32_t crc32;
-    uint8_t state;          /* ll_msg_state_t */
+    uint8_t state;          /* LL_MSG_RECEIVING / LL_MSG_QUEUED */
     uint8_t block_count;
     uint8_t erased;         /* RECEIVING：已擦除的块数（按块列表顺序） */
     uint8_t blocks[BLOCKS_PER_MSG];
@@ -43,9 +45,10 @@ static const esp_partition_t *s_partition;
 static nvs_handle_t s_nvs;
 static SemaphoreHandle_t s_lock;
 static uint32_t s_block_total;
+static uint32_t s_version;
 static uint32_t s_max_id;
 static uint32_t s_rx_received;
-static record_t s_records[INBOX_MAX_MSGS];  /* 按 ID 升序 */
+static record_t s_records[INBOX_MAX_MSGS];
 static size_t s_count;
 static tombstone_t s_tombstones[INBOX_TOMBSTONES];
 static size_t s_tombstone_count;
@@ -69,6 +72,7 @@ static esp_err_t save_index(void)
     } else {
         ret = nvs_set_blob(s_nvs, KEY_INDEX, s_records, s_count * sizeof(record_t));
     }
+    if (ret == ESP_OK) ret = nvs_set_u32(s_nvs, KEY_VERSION, s_version);
     if (ret == ESP_OK) ret = nvs_commit(s_nvs);
     if (ret != ESP_OK) ESP_LOGE(TAG, "save index failed: %s", esp_err_to_name(ret));
     return ret;
@@ -120,6 +124,15 @@ static void remove_at(size_t index)
     s_count--;
 }
 
+static size_t queued_count(void)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < s_count; ++i) {
+        if (s_records[i].state == LL_MSG_QUEUED) n++;
+    }
+    return n;
+}
+
 static uint32_t free_blocks(void)
 {
     uint32_t used = 0;
@@ -143,13 +156,15 @@ static bool allocate_blocks(uint8_t *blocks, uint32_t count)
     return got == count;
 }
 
-static void to_info(const record_t *record, inbox_msg_t *out)
+static void to_info(size_t index, inbox_msg_t *out)
 {
+    const record_t *record = &s_records[index];
     out->id = record->id;
     out->size = record->size;
     out->crc32 = record->crc32;
     out->state = (ll_msg_state_t)record->state;
     out->received = record->state == LL_MSG_RECEIVING ? s_rx_received : record->size;
+    out->position = record->state == LL_MSG_RECEIVING ? 0xFF : (uint8_t)index;
 }
 
 /* 留言内偏移 -> 分区内地址，len 截断到块边界 */
@@ -178,6 +193,7 @@ esp_err_t inbox_store_init(void)
     esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs);
     if (ret != ESP_OK) return ret;
 
+    if (nvs_get_u32(s_nvs, KEY_VERSION, &s_version) != ESP_OK) s_version = 0;
     if (nvs_get_u32(s_nvs, KEY_MAX_ID, &s_max_id) != ESP_OK) s_max_id = 0;
     if (nvs_get_u32(s_nvs, KEY_RX_OFFSET, &s_rx_received) != ESP_OK) s_rx_received = 0;
 
@@ -189,8 +205,34 @@ esp_err_t inbox_store_init(void)
     ret = nvs_get_blob(s_nvs, KEY_TOMBSTONES, s_tombstones, &size);
     s_tombstone_count = (ret == ESP_OK) ? size / sizeof(tombstone_t) : 0;
 
-    ESP_LOGI(TAG, "%u messages, %u unplayed, %lu/%lu blocks free, max id %lu",
-             (unsigned)s_count, inbox_store_unplayed_count(), (unsigned long)free_blocks(),
+    /* 旧固件留下的“已播放”留言：按新规则播完即删除 */
+    bool changed = false;
+    for (size_t i = 0; i < s_count;) {
+        if (s_records[i].state == LEGACY_STATE_PLAYED) {
+            remove_at(i);
+            changed = true;
+        } else {
+            ++i;
+        }
+    }
+    /* 接收中的留言必须排在最后（播放列表在前） */
+    for (size_t i = 0; i + 1 < s_count; ++i) {
+        if (s_records[i].state == LL_MSG_RECEIVING) {
+            const record_t receiving = s_records[i];
+            memmove(&s_records[i], &s_records[i + 1], (s_count - i - 1) * sizeof(record_t));
+            s_records[s_count - 1] = receiving;
+            changed = true;
+            break;
+        }
+    }
+    if (changed) {
+        s_version++;
+        save_index();
+        save_tombstones();
+    }
+
+    ESP_LOGI(TAG, "playlist v%lu: %u queued, %lu/%lu blocks free, max id %lu",
+             (unsigned long)s_version, (unsigned)queued_count(), (unsigned long)free_blocks(),
              (unsigned long)s_block_total, (unsigned long)s_max_id);
     return ESP_OK;
 }
@@ -200,11 +242,16 @@ uint32_t inbox_store_capacity(void)
     return s_block_total * BLOCK_SIZE;
 }
 
+uint32_t inbox_store_version(void)
+{
+    return s_version;
+}
+
 size_t inbox_store_list(inbox_msg_t *out, size_t max)
 {
     lock();
     size_t n = s_count < max ? s_count : max;
-    for (size_t i = 0; i < n; ++i) to_info(&s_records[i], &out[i]);
+    for (size_t i = 0; i < n; ++i) to_info(i, &out[i]);
     unlock();
     return n;
 }
@@ -213,44 +260,24 @@ bool inbox_store_find(uint32_t id, inbox_msg_t *out)
 {
     lock();
     const record_t *record = find_record(id);
-    if (record && out) to_info(record, out);
+    if (record && out) to_info((size_t)(record - s_records), out);
     unlock();
     return record != NULL;
 }
 
-uint8_t inbox_store_unplayed_count(void)
+uint8_t inbox_store_queued_count(void)
 {
-    uint8_t n = 0;
-    for (size_t i = 0; i < s_count; ++i) {
-        if (s_records[i].state == LL_MSG_UNPLAYED) n++;
-    }
+    lock();
+    const uint8_t n = (uint8_t)queued_count();
+    unlock();
     return n;
 }
 
-bool inbox_store_next_unplayed(inbox_msg_t *out)
+bool inbox_store_head(inbox_msg_t *out)
 {
     lock();
-    bool found = false;
-    for (size_t i = 0; i < s_count && !found; ++i) {
-        if (s_records[i].state == LL_MSG_UNPLAYED) {
-            to_info(&s_records[i], out);
-            found = true;
-        }
-    }
-    unlock();
-    return found;
-}
-
-bool inbox_store_latest_played(inbox_msg_t *out)
-{
-    lock();
-    bool found = false;
-    for (size_t i = s_count; i > 0 && !found; --i) {
-        if (s_records[i - 1].state == LL_MSG_PLAYED) {
-            to_info(&s_records[i - 1], out);
-            found = true;
-        }
-    }
+    const bool found = s_count > 0 && s_records[0].state == LL_MSG_QUEUED;
+    if (found) to_info(0, out);
     unlock();
     return found;
 }
@@ -258,13 +285,8 @@ bool inbox_store_latest_played(inbox_msg_t *out)
 bool inbox_store_receiving(inbox_msg_t *out)
 {
     lock();
-    bool found = false;
-    for (size_t i = 0; i < s_count && !found; ++i) {
-        if (s_records[i].state == LL_MSG_RECEIVING) {
-            if (out) to_info(&s_records[i], out);
-            found = true;
-        }
-    }
+    const bool found = s_count > 0 && s_records[s_count - 1].state == LL_MSG_RECEIVING;
+    if (found && out) to_info(s_count - 1, out);
     unlock();
     return found;
 }
@@ -291,61 +313,43 @@ inbox_begin_result_t inbox_store_begin(uint32_t id, uint32_t size, uint32_t crc3
         return result;
     }
     if (id <= s_max_id) {
-        result.status = LL_BAD_ARGUMENT;    /* ID 已经用过 */
+        /* ID 已经用过；如果是已提交后删除的留言，按已保存回答，避免 APP 重复发送 */
+        const tombstone_t *tombstone = find_tombstone(id);
+        if (tombstone && tombstone->size == size && tombstone->crc32 == crc32) {
+            result.already_stored = true;
+        } else {
+            result.status = LL_BAD_ARGUMENT;
+        }
         unlock();
         return result;
     }
 
     /* 同时只保留一条接收中留言：APP 是唯一发送方，由它决定顺序 */
-    for (size_t i = 0; i < s_count; ++i) {
-        if (s_records[i].state == LL_MSG_RECEIVING) {
-            ESP_LOGW(TAG, "dropping unfinished message %lu", (unsigned long)s_records[i].id);
-            remove_at(i);
-            break;
-        }
+    if (s_count > 0 && s_records[s_count - 1].state == LL_MSG_RECEIVING) {
+        ESP_LOGW(TAG, "dropping unfinished message %lu", (unsigned long)s_records[s_count - 1].id);
+        remove_at(s_count - 1);
     }
 
-    /* 空间或条数不足：按 ID 从小到大回收已播放留言 */
+    /* 挂坠不自动删除留言：空间或条数不够就拒绝 */
     const uint32_t needed = (size + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    while (free_blocks() < needed || s_count >= INBOX_MAX_MSGS) {
-        size_t victim = s_count;
-        for (size_t i = 0; i < s_count; ++i) {
-            if (s_records[i].state == LL_MSG_PLAYED) {
-                victim = i;
-                break;
-            }
-        }
-        if (victim == s_count) break;
-        ESP_LOGI(TAG, "reclaiming played message %lu", (unsigned long)s_records[victim].id);
-        remove_at(victim);
-        result.evicted++;
-    }
     if (free_blocks() < needed || s_count >= INBOX_MAX_MSGS) {
-        if (result.evicted) {
-            save_index();
-            save_tombstones();
-        }
         result.status = LL_NO_SPACE;
+        save_index();
         unlock();
         return result;
     }
 
-    record_t record = {
+    record_t *record = &s_records[s_count++];
+    *record = (record_t){
         .id = id, .size = size, .crc32 = crc32, .state = LL_MSG_RECEIVING,
         .block_count = (uint8_t)needed,
     };
-    allocate_blocks(record.blocks, needed);
-    size_t pos = s_count;   /* 按 ID 升序插入（新 ID 一定最大，但保持通用） */
-    while (pos > 0 && s_records[pos - 1].id > id) pos--;
-    memmove(&s_records[pos + 1], &s_records[pos], (s_count - pos) * sizeof(record_t));
-    s_records[pos] = record;
-    s_count++;
+    allocate_blocks(record->blocks, needed);
 
     s_max_id = id;
     s_rx_received = 0;
     esp_err_t ret = nvs_set_u32(s_nvs, KEY_MAX_ID, s_max_id);
     if (ret == ESP_OK) ret = nvs_set_u32(s_nvs, KEY_RX_OFFSET, 0);
-    if (ret == ESP_OK) ret = save_tombstones();
     if (ret == ESP_OK) ret = save_index();
     if (ret != ESP_OK) result.status = LL_IO_ERROR;
     unlock();
@@ -469,7 +473,9 @@ ll_status_t inbox_store_commit(uint32_t id, uint32_t size, uint32_t crc32)
             save_index();
             status = LL_CRC_MISMATCH;
         } else {
-            record->state = LL_MSG_UNPLAYED;
+            /* 接收中的留言本来就排在最后，改为 QUEUED 即加入播放列表末尾 */
+            record->state = LL_MSG_QUEUED;
+            s_version++;
             status = save_index() == ESP_OK ? LL_OK : LL_IO_ERROR;
         }
     }
@@ -497,7 +503,7 @@ ll_status_t inbox_store_delete(uint32_t id, uint32_t *deleted)
     lock();
     if (id == 0) {
         for (size_t i = 0; i < s_count;) {
-            if (s_records[i].state == LL_MSG_PLAYED) {
+            if (s_records[i].state == LL_MSG_QUEUED) {
                 remove_at(i);
                 n++;
             } else {
@@ -506,7 +512,7 @@ ll_status_t inbox_store_delete(uint32_t id, uint32_t *deleted)
         }
     } else {
         record_t *record = find_record(id);
-        if (record) {
+        if (record && record->state == LL_MSG_QUEUED) {
             remove_at((size_t)(record - s_records));
             n = 1;
         } else {
@@ -514,6 +520,7 @@ ll_status_t inbox_store_delete(uint32_t id, uint32_t *deleted)
         }
     }
     if (n > 0) {
+        s_version++;
         esp_err_t ret = save_tombstones();
         if (ret == ESP_OK) ret = save_index();
         if (ret != ESP_OK) status = LL_IO_ERROR;
@@ -523,17 +530,28 @@ ll_status_t inbox_store_delete(uint32_t id, uint32_t *deleted)
     return status;
 }
 
-ll_status_t inbox_store_set_played(uint32_t id, bool played)
+ll_status_t inbox_store_move(uint32_t id, uint32_t position, uint32_t version)
 {
     lock();
-    record_t *record = find_record(id);
     ll_status_t status = LL_OK;
-    if (!record || record->state == LL_MSG_RECEIVING) {
+    record_t *record = find_record(id);
+    if (version != s_version) {
+        status = LL_STALE_LIST;
+    } else if (!record || record->state != LL_MSG_QUEUED) {
         status = LL_NOT_FOUND;
     } else {
-        const uint8_t state = played ? LL_MSG_PLAYED : LL_MSG_UNPLAYED;
-        if (record->state != state) {
-            record->state = state;
+        const size_t queued = queued_count();
+        const size_t from = (size_t)(record - s_records);
+        const size_t to = position < queued ? position : queued - 1;
+        if (from != to) {
+            const record_t moving = *record;
+            if (from < to) {
+                memmove(&s_records[from], &s_records[from + 1], (to - from) * sizeof(record_t));
+            } else {
+                memmove(&s_records[to + 1], &s_records[to], (from - to) * sizeof(record_t));
+            }
+            s_records[to] = moving;
+            s_version++;
             if (save_index() != ESP_OK) status = LL_IO_ERROR;
         }
     }
@@ -580,6 +598,7 @@ esp_err_t inbox_store_reset(void)
     s_tombstone_count = 0;
     s_max_id = 0;
     s_rx_received = 0;
+    s_version++;
     nvs_erase_key(s_nvs, KEY_TOMBSTONES);
     nvs_erase_key(s_nvs, KEY_MAX_ID);
     nvs_erase_key(s_nvs, KEY_RX_OFFSET);

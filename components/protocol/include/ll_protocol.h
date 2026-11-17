@@ -38,14 +38,16 @@ typedef enum {
     LL_OP_COMMIT_CLIP   = 0x13,
     LL_OP_PAUSE_UPLOAD  = 0x14,
     /* 下行 */
-    LL_OP_SET_UNREAD    = 0x20,
+    /* 0x20 保留（原 SET_UNREAD，播放列表方案下取消，返回 UNSUPPORTED） */
     LL_OP_APP_HELLO     = 0x21,
+    LL_OP_ACK_HELLO_RESULT = 0x22,
     LL_OP_MSG_BEGIN     = 0x40,
     LL_OP_MSG_COMMIT    = 0x41,
     LL_OP_MSG_ABORT     = 0x42,
     LL_OP_MSG_LIST      = 0x43,
     LL_OP_MSG_DELETE    = 0x44,
     LL_OP_SET_PLAY_MODE = 0x45,
+    LL_OP_MSG_MOVE      = 0x46,
 } ll_opcode_t;
 
 /* EVENT 类型（设备 -> APP） */
@@ -63,7 +65,8 @@ typedef enum {
     LL_EVT_RX_ACK            = 0x8A,
     LL_EVT_MSG_STORED        = 0x8B,
     LL_EVT_INBOX_ITEM        = 0x8C,
-    LL_EVT_PLAY_MODE         = 0x8D,
+    LL_EVT_PLAYLIST          = 0x8D,
+    LL_EVT_APP_HELLO_RESULT  = 0x8E,
     LL_EVT_ERROR             = 0x8F,
 } ll_event_type_t;
 
@@ -85,6 +88,7 @@ typedef enum {
     LL_UNSUPPORTED = 13,
     LL_NOT_READY = 14,
     LL_TIMEOUT = 15,
+    LL_STALE_LIST = 16,         /* MSG_MOVE 带的列表版本号不是最新的 */
 } ll_status_t;
 
 /* 主状态（STATUS.arg1 的 bits0..7） */
@@ -108,17 +112,23 @@ typedef enum {
 /* 播放结束原因（PLAYBACK_FINISHED.arg1） */
 typedef enum {
     LL_PLAY_END_COMPLETE = 0,
-    LL_PLAY_END_SKIPPED = 1,        /* 按键2短按跳过 */
-    LL_PLAY_END_RECORDING = 2,      /* 按键2长按录音打断 */
+    LL_PLAY_END_STOPPED = 1,        /* 播放中按键2短按：停止，留言保留 */
+    LL_PLAY_END_RECORDING = 2,      /* 按键2长按录音打断，留言保留 */
     LL_PLAY_END_ERROR = 3,
     LL_PLAY_END_DELETED = 4,
 } ll_play_end_t;
 
-/* 收件箱留言状态（INBOX_ITEM.arg1 的 bits0..7） */
+/* 家人问候的结果（APP_HELLO_RESULT.arg0） */
 typedef enum {
-    LL_MSG_RECEIVING = 0,
-    LL_MSG_UNPLAYED = 1,
-    LL_MSG_PLAYED = 2,
+    LL_HELLO_CONFIRMED = 0,     /* 老人在黄灯呼吸时按了 HELLO 键 */
+    LL_HELLO_TIMEOUT = 1,       /* 累计 12 小时没有确认，自动取消 */
+} ll_hello_result_t;
+
+/* 留言状态（INBOX_ITEM.arg1 的 bits0..7） */
+typedef enum {
+    LL_MSG_RECEIVING = 0,       /* 接收中，不在播放列表里 */
+    LL_MSG_QUEUED = 1,          /* 在播放列表里等待播放 */
+    LL_MSG_PLAYING = 2,         /* 正在播放（仍在列表里，播完才删除） */
 } ll_msg_state_t;
 
 /* ERROR 事件的子模块编号（arg0），本固件自行定义 */
@@ -163,8 +173,8 @@ typedef struct {
     bool receiving;             /* 下行接收中 */
     bool play_enabled;          /* 按键2短按播放开关 */
     bool playing;
-    bool family_hello;          /* 家人问候提示中 */
-    uint8_t unplayed;           /* 未播放留言条数 */
+    bool family_hello;          /* 家人问候待确认 */
+    uint8_t queued;             /* 播放列表里的留言条数 */
 } ll_status_fields_t;
 
 /* 解码 CONTROL 帧。只检查长度（必须为 20），版本和 opcode 由调用者判断 */

@@ -1,5 +1,6 @@
 #include "player.h"
 
+#include <math.h>
 #include <string.h>
 #include "audio_hw.h"
 #include "esp_log.h"
@@ -17,11 +18,14 @@
 #define START_TIMEOUT_MS    500
 #define STOP_TIMEOUT_MS     500
 #define PLAYER_TASK_PRIORITY 7
+#define DING_MS             400
+#define DING_BYTES          (LL_AUDIO_BYTES_PER_SEC / 1000 * DING_MS)
 
 typedef struct {
     uint32_t msg_id;
     uint32_t size;
     uint32_t token;
+    bool ding;          /* 内置提示音，不读收件箱、不回调 */
 } play_command_t;
 
 static const char *TAG = "player";
@@ -44,7 +48,18 @@ static int load_chunk(const play_command_t *command, uint32_t offset)
 {
     uint32_t len = command->size - offset;
     if (len > CHUNK_BYTES) len = CHUNK_BYTES;
-    if (inbox_store_read(command->msg_id, offset, s_mono, len) != ESP_OK) return -1;
+    if (command->ding) {
+        /* “叮”：1318 Hz 加一点 2637 Hz 泛音，指数衰减 */
+        for (uint32_t i = 0; i < len / 2; ++i) {
+            const float t = (float)(offset / 2 + i) / LL_AUDIO_SAMPLE_RATE;
+            const float env = expf(-t * 9.0f) * (t < 0.003f ? t / 0.003f : 1.0f);
+            const float wave = sinf(2.0f * (float)M_PI * 1318.5f * t) +
+                               0.3f * sinf(2.0f * (float)M_PI * 2637.0f * t);
+            s_mono[i] = (int16_t)(9000.0f * env * wave);
+        }
+    } else if (inbox_store_read(command->msg_id, offset, s_mono, len) != ESP_OK) {
+        return -1;
+    }
     const size_t samples = len / 2;
     for (size_t i = 0; i < samples; ++i) {
         s_stereo[i * 2] = s_mono[i];
@@ -71,7 +86,7 @@ static void finish(const play_command_t *command, bool error)
     };
     if (stopped_by_request) {
         xSemaphoreGive(s_stopped);
-    } else {
+    } else if (!command->ding) {
         s_callback(&finished);
     }
 }
@@ -201,4 +216,18 @@ bool player_stop(uint32_t *played_ms)
 bool player_active(void)
 {
     return s_playing;
+}
+
+void player_ding(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    const bool busy = s_playing;
+    if (!busy) {
+        s_playing = true;
+        s_stop_request = false;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (busy) return;
+    const play_command_t command = {.size = DING_BYTES, .ding = true};
+    if (xQueueSend(s_queue, &command, 0) != pdTRUE) s_playing = false;
 }
