@@ -661,7 +661,7 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | `status` | Print the state |
 | `reset` | Factory reset (directly, then sleep) |
 
-- **Dev board mapping:** KEY0 = button 1, KEY1 = button 2. Any key (including BOOT) wakes a sleeping, unpaired board; the LCD then shows "NOT PAIRED" while asleep. The status light is the dot in the LCD's top-right corner. The lower half of the LCD shows live logs.
+- **Dev board mapping:** KEY0 = button 1, KEY1 = button 2. The LCD shows "NOT PAIRED" while the unpaired board is asleep. Press BOOT to wake the dev board and open the pairing window. On the product, press either button. The status light is the dot in the LCD's top-right corner. The lower half of the LCD shows live logs.
 - **Test manual:** `Docs/LuckyLink测试手册.pdf` (Chinese) has step-by-step cases T01–T20 with the expected screen and log output.
 
 ### 11.3 App acceptance checklist

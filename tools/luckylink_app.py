@@ -23,6 +23,8 @@ import time
 import zlib
 from pathlib import Path
 
+DEFAULT_OUTPUT_DIR = Path(__file__).resolve().parent.parent / "received"
+
 SERVICE_UUID = "b7e10000-6c75-4c6b-9a21-4c75636b794c"
 CONTROL_UUID = "b7e10001-6c75-4c6b-9a21-4c75636b794c"
 EVENT_UUID = "b7e10002-6c75-4c6b-9a21-4c75636b794c"
@@ -826,7 +828,7 @@ async def main_async(args) -> int:
         print("正在扫描 LuckyLink 设备……")
         device = await find_device(args)
         if device is None:
-            print("  没有找到设备，请确认开发板已上电")
+            print("  没有找到设备。首次配对时，按一下开发板 BOOT 唤醒，屏幕显示 PAIRING 后再连接。")
             continue
         print(f"找到 {device.name or '(无名称)'}，正在连接……")
         try:
@@ -836,12 +838,12 @@ async def main_async(args) -> int:
                     print("已删除电脑上保存的配对信息。")
                     return 0
                 if not args.no_pair:
-                    # 首次绑定需要设备处于配对窗口：长按开发板 BOOT 键 5 秒
+                    # 首次绑定需要先唤醒设备，进入 120 秒配对窗口。
                     await client.pair()
                 await Session(client, args).run(stop_at)
         except (BleakError, TimeoutError, RuntimeError, OSError, asyncio.TimeoutError) as error:
             print(f"连接中断：{error or type(error).__name__}")
-            print("  如果是第一次连接：先长按开发板 BOOT 键 5 秒打开配对窗口（屏幕显示 PAIRING）。")
+            print("  如果是第一次连接：按一下开发板 BOOT 唤醒，在屏幕显示 PAIRING 后 120 秒内连接。")
             print("  如果设备恢复过出厂设置：用 --unpair 删除电脑上的旧配对后再连。")
         await asyncio.sleep(2.0)
     return 0
@@ -850,7 +852,8 @@ async def main_async(args) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="LuckyLink 电脑端演示程序（充当手机 APP）")
     parser.add_argument("--name", help="只连接指定名称的设备，如 LuckyLink-AB12")
-    parser.add_argument("--out", default="received", help="保存问候记录和录音的目录")
+    parser.add_argument("--out", default=DEFAULT_OUTPUT_DIR,
+                        help="保存问候、录音和本地发件箱的目录（默认工程根目录下的 received）")
     parser.add_argument("--window", type=int, default=8, choices=range(1, 9),
                         help="上传窗口包数 1..8")
     parser.add_argument("--status-interval", type=float, default=10.0,

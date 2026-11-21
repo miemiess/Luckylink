@@ -42,14 +42,14 @@ LCD 上半屏显示设备名、连接状态、主状态、电量、待确认的�
 
 ## 编译与烧录
 
-在 ESP-IDF v5.5.6 环境中：
+在 ESP-IDF v5.5.6 环境中运行以下命令。将 `PORT` 换成设备当前的串口号。
 
 ```bash
 idf.py build
 ```
 
 ```bash
-idf.py -p COM5 flash monitor
+idf.py -p PORT flash monitor
 ```
 
 分区表见 [partitions.csv](partitions.csv)：应用 1.5MiB、录音分区 1MiB、收件箱 1.375MiB（约 45 秒留言），
@@ -58,8 +58,8 @@ idf.py -p COM5 flash monitor
 **从 v0.1 固件升级时**分区布局变了，要先清掉 NVS 再烧录（设备 ID 和绑定会重置，电脑上的旧配对也要删除）：
 
 ```bash
-python -m esptool --chip esp32s3 -p COM6 erase_region 0x9000 0x6000
-idf.py -p COM6 flash
+python -m esptool --chip esp32s3 -p PORT erase_region 0x9000 0x6000
+idf.py -p PORT flash
 ```
 
 ## 电脑端"APP"
@@ -71,10 +71,15 @@ idf.py -p COM6 flash
 python tools/luckylink_app.py
 ```
 
-收到的问候记录和录音（WAV）保存在 `received/<设备ID>/`。常用参数：
+上位机通过 Windows 蓝牙连接 `LuckyLink-XXXX`。USB 串口用于烧录和查看日志。
+默认将问候记录、录音（WAV）和本地发件箱保存在工程根目录下的 `received/<设备ID>/`。
+从其他目录启动时，`--send`、`--send-list` 和 `--out` 的相对路径以当前终端目录为准，清单内的音频路径以清单所在目录为准。
+
+常用参数：
 
 | 参数 | 作用 |
 |---|---|
+| `--out 目录` | 指定上位机本地数据目录 |
 | `--play` | 收到语音后自动播放 |
 | `--window N` | 上传窗口包数 1..8，默认 8 |
 | `--drop-every N` | 故障注入：上下行每 N 个音频包丢 1 个，用来观察超时重传 |
@@ -90,7 +95,7 @@ python tools/luckylink_app.py
 
 ## 演示步骤
 
-1. 上电。LCD 显示 `BLE: ADVERTISING (no owner)`，圆点蓝色常亮（未连接）。
+1. 上电。未绑定的开发板进入睡眠，LCD 显示 `NOT PAIRED`。
 2. **首次绑定**：未绑定的挂坠上电后直接深度睡眠（LCD 显示 `NOT PAIRED`）。按任一按键唤醒（开发板上按 BOOT），进入 2 分钟配对广播，
    LCD 显示 `PAIRING 120s`、圆点蓝色闪烁；2 分钟内运行电脑端脚本。绑定成功后显示 `BLE: READY`，之后重连不需要按键。
    2 分钟内没有绑定会回到睡眠。已绑定的挂坠不接受其他手机，换手机要先恢复出厂（KEY0 + KEY1 同时按住 8 秒）。

@@ -1,7 +1,7 @@
 # DNESP32S3 JTAG 下载与调试配置教程
 
 > 参考：《DNESP32S3 使用指南-IDF 版 V1.7》6.3.2 节、《DNESP32S3 V1.0 硬件参考手册》
-> 环境：ESP-IDF v5.5.6 + VS Code ESP-IDF 插件，工程 `NimBLE_GATT_Server`
+> 环境：ESP-IDF v5.5.6 + VS Code ESP-IDF 插件，工程 `DNES3_Demo`
 
 ---
 
@@ -202,7 +202,7 @@ idf.py gdb
 或者一步下载（OpenOCD 直接烧录）：
 
 ```bash
-openocd -f board/esp32s3-builtin.cfg -c "program_esp build/NimBLE_GATT_Server.bin 0x10000 verify reset exit"
+openocd -f board/esp32s3-builtin.cfg -c "program_esp build/DNES3_Demo.bin 0x10000 verify reset exit"
 ```
 
 > 也可以不用 OpenOCD，直接用 esptool 通过 USB-JTAG 口下载：
