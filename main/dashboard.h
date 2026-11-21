@@ -8,8 +8,18 @@
  */
 #pragma once
 
+#include "board_config.h"
+
+#if BOARD_HAS_LCD
+
 /* 开始把日志同步到屏幕。尽早调用，才能看到启动阶段的日志 */
 void dashboard_log_init(void);
 
 /* 启动界面刷新任务。须在 app_controller_start() 之后调用 */
 void dashboard_start(void);
+
+#else
+/* 没有屏幕的板子（产品 PCB）：不编译 dashboard.c，调用处保持不变 */
+static inline void dashboard_log_init(void) {}
+static inline void dashboard_start(void) {}
+#endif

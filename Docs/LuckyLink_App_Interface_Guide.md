@@ -108,17 +108,24 @@ The JSON is at most 512 bytes. Use a long read if your BLE library needs one.
 
 ### 2.4 Pairing, bonding and ownership
 
-The pendant uses LE Secure Connections, "Just Works" (no PIN), with bonding. It accepts **one owner**:
+The pendant uses LE Secure Connections, "Just Works" (no PIN), with bonding. It accepts **one owner**, and its pairing life cycle has four states:
 
-1. **First pairing needs a physical action.** On the pendant, the user holds the pairing button (BOOT on the dev board) for 5 seconds after power-on. This opens a **60-second pairing window**. On the dev board the screen shows `BLE: PAIRING 60s` and the light blinks blue.
-2. During the window, the app connects and triggers bonding. The first phone that completes bonding becomes the owner and replaces any previous owner.
-3. Outside the window, a new phone that bonds is rejected: the pendant deletes that bond and disconnects. The phone keeps its half of the bond. Every later connection then fails within about 0.3 s ("stale bond", section 10.4).
+| State | When | What the pendant does | Leaves when |
+|---|---|---|---|
+| **Unpaired, asleep** | Powered on or reset with no owner; pairing window timed out; factory reset done | Radio off, deep sleep. **Not advertising — the app cannot find it.** | Any button press wakes it → pairing |
+| **Pairing** | Woken by a button while unpaired | Advertises and accepts a bond for **one 2-minute window** (not restarted by connects/disconnects). Light blinks blue. Buttons do nothing else (no owner to deliver to). | A bond is stored → paired. 2 minutes without a bond → back to sleep. |
+| **Paired** | A bond was stored during pairing | Advertises for the owner only. Any other phone that pairs is rejected: its bond is deleted and it is disconnected. Once the bond is stored the pendant stays paired, even if the phone disconnects right away. | Factory reset |
+| **Factory reset** | Elder holds **both buttons for 8 seconds** | Deletes the bond **and all data** (hellos, clip, messages, family hello and results); play mode back to on | Goes straight to "unpaired, asleep" |
+
+What this means for the app:
+1. **Onboarding:** tell the user *"Press any button on the charm (the light starts blinking blue), then tap Continue within 2 minutes."* Then scan, connect, and trigger bonding (10.2, 10.3). If the light is not blinking, the charm is asleep or already paired.
+2. A charm that is **already paired to another phone** cannot be taken over. The only way is a factory reset on the charm (both buttons, 8 s).
+3. After a factory reset the phone still holds its old bond. Ask the user to **forget the device** in the phone's Bluetooth settings before pairing again (10.4).
 4. An owner reconnects without any button press.
 5. Any connection that is not authorized within **30 seconds** is disconnected.
+6. There is no "re-pair" command over BLE. Pairing and reset are physical actions only.
 
-Your onboarding screen must tell the user: *"Hold the button on the pendant for 5 seconds until the light blinks blue, then tap Continue."*
-
-**Just Works gives link encryption but no man-in-the-middle protection.** The physical pairing window is the only proof of possession. Don't describe the link as "authenticated".
+**Just Works gives link encryption but no man-in-the-middle protection.** The button-press pairing window is the only proof of possession, and any phone nearby could bond first during those 2 minutes. Don't describe the link as "authenticated".
 
 ### 2.5 MTU and connection parameters
 
@@ -541,12 +548,13 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 |---|---|
 | Button 1 | Press: create a HELLO (stored, sent when connected). While the light **breathes yellow**: confirm the family hello instead. Holding does not repeat. |
 | Button 2 | Short press (< 0.6 s): play item 1, or stop if playing, or "ding" if there is nothing to play. Long press (≥ 0.6 s): record until release (red LED on); max 30 s; under 0.3 s is discarded. |
-| Pairing | Hold the pairing button 5 s → 60 s pairing window |
+| Pairing | Unpaired charm sleeps; any button press wakes it into a 2-minute pairing window (light blinks blue); no bond in time → sleeps again |
+| Button 1 timing | Acts on **release** (so a two-button hold can be recognized). A two-button hold cancels both buttons' normal functions. |
 | Red LED | On only while the microphone is recording |
 | Status light, highest priority first | 1 error: red blinks ×3 · 2 recording: RGB off (red LED on) · 3 playing: white · 4 HELLO or clip delivered to the app: green 0.3 s · 5 nothing to play: no light, "ding" · 6 family hello waiting: yellow breathing · 7 playlist not empty: yellow blinking · 8 low battery: red breathing · 9 pairing window: blue blinking · 10 not connected: solid blue · 11 connected and idle: off |
 | Storage | 32 HELLOs; 1 clip (30 s); 8 messages / ~45 s; 4 family-hello results. Everything survives power loss. |
 | Recording vs. downlink | The pendant does not receive messages while recording or while a clip is pending (BUSY). |
-| Factory reset | Clears HELLOs, clip, messages, family hello, ownership. Play mode returns to on. The phone must then "forget" the pendant and pair again. |
+| Factory reset | Hold both buttons 8 s. Clears the bond, HELLOs, clip, messages, family hello and results; play mode returns to on; then the charm sleeps. The phone must "forget" the device and pair again. |
 
 ---
 
@@ -596,7 +604,7 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 
 - Android 12+: request `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT`. Older versions need location permission for scanning.
 - After connecting: `requestMtu(247)` and wait for `onMtuChanged`. Optionally use `requestConnectionPriority(CONNECTION_PRIORITY_HIGH)` during transfers.
-- Bonding: call `createBond()` while the pairing window is open, or let the first encrypted write trigger it. Watch `ACTION_BOND_STATE_CHANGED`.
+- Bonding: call `createBond()` while the pendant is in its 2-minute pairing window, or let the first encrypted write trigger it. Watch `ACTION_BOND_STATE_CHANGED`.
 - RX_AUDIO: use `WRITE_TYPE_NO_RESPONSE`. Even so, wait for `onCharacteristicWrite` before the next write (Android's own flow control). `writeCharacteristic` returns false or busy while an operation is pending.
 - Enable notifications with `setCharacteristicNotification` **and** by writing `0x0001` to the CCCD descriptor (`00002902-0000-1000-8000-00805f9b34fb`).
 - Recover from a stale bond: call `removeBond` (hidden API) or ask the user to unpair in system settings.
@@ -605,9 +613,9 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 
 **Symptom:** the connection drops about 0.3 s after connecting, again and again. The pendant reports disconnect reason 0x13.
 
-**Cause:** the phone still has a bond, but the pendant does not: it was factory reset, re-flashed, or the phone paired outside the pairing window.
+**Cause:** the phone still has a bond, but the pendant does not: it was factory reset, re-flashed, or the phone tried to pair while the pendant already had another owner.
 
-**Fix:** forget the device on the phone, open the pairing window on the pendant (hold 5 s), connect again.
+**Fix:** forget the device on the phone; if the pendant was reset, press any button to wake it into pairing; connect again within 2 minutes.
 
 ---
 
@@ -646,19 +654,19 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | `hello` | Button 1 press |
 | `short` | Button 2 short press |
 | `rec 3000` | Record for 3 s |
-| `pair` | Open the pairing window |
+| `factory` | Hold both buttons for 8 s (factory reset, then sleep) |
 | `tone 2000` | Add a 2 s test message to the playlist |
 | `inbox` | Print the playlist |
 | `fh 300` | Move the family-hello timer forward 300 s (`fh 43200` triggers the 12 h timeout) |
 | `status` | Print the state |
-| `reset` | Factory reset |
+| `reset` | Factory reset (directly, then sleep) |
 
-- **Dev board mapping:** KEY0 = button 1, KEY1 = button 2, BOOT = pairing button. The status light is the dot in the LCD's top-right corner. The lower half of the LCD shows live logs.
+- **Dev board mapping:** KEY0 = button 1, KEY1 = button 2. Any key (including BOOT) wakes a sleeping, unpaired board; the LCD then shows "NOT PAIRED" while asleep. The status light is the dot in the LCD's top-right corner. The lower half of the LCD shows live logs.
 - **Test manual:** `Docs/LuckyLink测试手册.pdf` (Chinese) has step-by-step cases T01–T20 with the expected screen and log output.
 
 ### 11.3 App acceptance checklist
 
-- [ ] First pairing only inside the pairing window; reconnect without pressing the button; stale-bond hint shown.
+- [ ] Onboarding works within the 2-minute window after a button press; a second phone cannot take over a paired charm; reconnect needs no button; stale-bond hint shown after a factory reset.
 - [ ] 100 button-1 presses → exactly 100 HELLOs in the app; none lost across disconnects; no duplicate notifications.
 - [ ] Clip upload at MTU 23 and 247; resume after killing the app mid-transfer; CRC verified; WAV plays.
 - [ ] Family hello: confirmed result arrives (also when confirmed offline); timeout result after `fh 43200`; ACK stops the retries.
@@ -686,7 +694,8 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | Result cache | last 32 tx_ids per connection |
 | HELLO retry | every 5 s × 3, then 30 s pause |
 | Unauthorized connection timeout | 30 s |
-| Pairing window | 60 s (opened by a 5 s hold) |
+| Pairing window | 120 s, single shot, opened by waking an unpaired charm with any button |
+| Factory reset | both buttons held 8 s |
 | Long-press threshold | 600 ms |
 | Family hello cycle | 5 min breathing + 10 min off; timeout 12 h |
 | Playlist | ≤ 8 messages, 22 × 64 KiB blocks (1 441 792 bytes) |
@@ -697,5 +706,6 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 If you started from an earlier internal draft, note what changed on 2026-11-16/17:
 - Protocol version 2 only (frame byte 0 = 2; version 1 is not supported).
 - Button 2: short press plays or stops, long press records. Button 1 also confirms family hellos.
+- 2026-11-21: pairing life cycle (unpaired sleep → 2-minute pairing on button wake → paired; both buttons 8 s = factory reset). The 5-second BOOT hold and owner replacement are gone. Button 1 now acts on release.
 - Added APP_HELLO_RESULT (0x8E) and ACK_HELLO_RESULT (0x22).
 - Playlist model: SET_UNREAD (0x20) retired. Event 0x8D is now **PLAYLIST** (`object_id` = version). INBOX_ITEM carries state + position. Added MSG_MOVE (0x46) and status 16 STALE_LIST. Messages are deleted only after complete playback. The pendant pushes the playlist on every change.

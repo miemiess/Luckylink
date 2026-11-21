@@ -2342,6 +2342,13 @@ CONFIG_VFS_SEMIHOSTFS_MAX_MOUNT_POINTS=1
 
 CONFIG_VFS_INITIALIZE_DEV_NULL=y
 # end of Virtual file system
+
+#
+# LuckyLink board
+#
+CONFIG_LUCKYLINK_BOARD_DEVBOARD=y
+# CONFIG_LUCKYLINK_BOARD_PRODUCT is not set
+# end of LuckyLink board
 # end of Component config
 
 # CONFIG_IDF_EXPERIMENTAL_FEATURES is not set

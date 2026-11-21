@@ -1,5 +1,5 @@
 /*
- * LuckyLink 功能演示固件（正点原子 DNESP32S3 开发板）。
+ * LuckyLink 挂坠固件。目标硬件由 Kconfig 选择（开发板 / 产品 PCB），见 Docs/换板指南.md。
  * 功能定义见 Docs/LuckyLink开发规范-v0.2.md，开发板上的硬件对应关系见 README.md。
  */
 #include "app_controller.h"
@@ -23,7 +23,13 @@ void app_main(void)
     }
     /* 从这里开始，日志同时显示在 LCD 的调试信息区 */
     dashboard_log_init();
-    ESP_LOGI(TAG, "KEY0=hello  KEY1 short=play / hold=record  BOOT 5s=pairing");
+#if CONFIG_LUCKYLINK_BOARD_PRODUCT
+    ESP_LOGI(TAG, "board %s: key1=hello  key2 short=play / hold=record  both 8s=factory reset",
+             BOARD_HW_NAME);
+#else
+    ESP_LOGI(TAG, "board %s: KEY0=hello  KEY1 short=play / hold=record  KEY0+KEY1 8s=factory reset",
+             BOARD_HW_NAME);
+#endif
 
     /* 规范要求启动时核对实际 Flash 容量（本固件按 4MB 布局） */
     uint32_t flash_bytes = 0;

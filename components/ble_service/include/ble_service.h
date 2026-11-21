@@ -3,8 +3,8 @@
  *
  *  - 设备是 Peripheral / GATT Server，只允许一个连接；
  *  - 广播包放 flags 和 128 位服务 UUID，名称 LuckyLink-XXXX 放扫描响应；
- *  - LE Secure Connections Just Works + bonding。只有在配对窗口内才接纳新的绑定，
- *    绑定的手机成为“所有者”；窗口外配对的陌生手机会被删除绑定并断开；
+ *  - LE Secure Connections Just Works + bonding。只有在未绑定且配对窗口打开时才接纳新的绑定，
+ *    绑定的手机成为“所有者”；其他手机配对后会被删除绑定并断开；
  *  - CONTROL 和 RX_AUDIO 特征要求链路加密，并且只接受所有者的写入；
  *  - EVENT / AUDIO 通知只发给已授权且已订阅的连接。
  *
@@ -57,7 +57,11 @@ const uint8_t *ble_service_device_id(void);
 bool ble_service_notify_event(const uint8_t *data, size_t len);
 bool ble_service_notify_audio(const uint8_t *data, size_t len);
 
-/* 打开配对窗口 seconds 秒；期间第一个完成绑定的手机成为新的所有者 */
+/* 是否已有绑定的所有者。只读 NVS，可在 ble_service_init() 之前调用 */
+bool ble_service_is_bound(void);
+
+/* 打开配对窗口 seconds 秒。只在没有所有者时有意义：窗口内第一个完成绑定的手机成为所有者；
+ * 已有所有者时不接受任何新绑定 */
 void ble_service_open_pairing_window(uint16_t seconds);
 
 /* 周期调用（约每秒一次）：关闭到期的配对窗口，断开长时间未授权的连接 */

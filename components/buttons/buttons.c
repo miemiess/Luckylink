@@ -8,11 +8,9 @@
 
 /* 连续 N 次采样都是新电平才算稳定：首次发现变化到确认之间正好是去抖时间 */
 #define DEBOUNCE_SAMPLES    (BOARD_BTN_DEBOUNCE_MS / BOARD_BTN_POLL_MS + 1)
-#define BUTTON_COUNT        3
+#define BUTTON_COUNT        2
 
-static const uint8_t BUTTON_MASKS[BUTTON_COUNT] = {
-    BOARD_BTN_HELLO, BOARD_BTN_VOICE, BOARD_BTN_PAIR,
-};
+static const uint8_t BUTTON_MASKS[BUTTON_COUNT] = {BOARD_BTN_HELLO, BOARD_BTN_VOICE};
 
 static buttons_callback_t s_callback;
 static volatile uint8_t s_injected;
@@ -20,14 +18,17 @@ static volatile uint8_t s_injected;
 static void buttons_task(void *arg)
 {
     /* 以上电时的状态为起点：已经按住的键不会产生按下事件 */
-    uint8_t stable = board_buttons_read();
+    uint8_t stable = board_buttons_read() & (BOARD_BTN_HELLO | BOARD_BTN_VOICE);
     uint8_t change_count[BUTTON_COUNT] = {0};
     int64_t change_time[BUTTON_COUNT] = {0};
-    int64_t pair_press_time = 0;
-    bool pair_reported = true;
-    int64_t voice_press_time = 0;
-    bool voice_armed = false;       /* 本次按下是有效的（不是上电前就按住的） */
+
+    bool hello_armed = false;       /* 本次按下有效，松开时要发 HELLO */
+    bool voice_armed = false;       /* 本次按下有效（不是上电前就按住的） */
     bool voice_long = false;        /* 本次按下已判定为长按 */
+    int64_t voice_press_time = 0;
+    bool combo = false;             /* 两个键同时按住，单独功能都已取消 */
+    bool combo_fired = false;
+    int64_t combo_start = 0;
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(BOARD_BTN_POLL_MS));
@@ -47,36 +48,61 @@ static void buttons_task(void *arg)
             change_count[i] = 0;
             stable ^= mask;
             const bool pressed = stable & mask;
+
             if (mask == BOARD_BTN_HELLO) {
-                if (pressed) s_callback(BUTTON_EVT_HELLO_PRESS, change_time[i]);
-            } else if (mask == BOARD_BTN_VOICE) {
+                if (pressed) {
+                    hello_armed = true;
+                    /* 按键2还没开始录音时同时按下：进入组合键 */
+                    if (voice_armed && !voice_long) {
+                        combo = true;
+                        combo_fired = false;
+                        combo_start = change_time[i];
+                    }
+                } else if (hello_armed) {
+                    hello_armed = false;
+                    if (combo) {
+                        combo = false;          /* 组合键提前松开：什么都不做 */
+                        voice_armed = false;    /* 按键2之后松开也不触发功能 */
+                    } else {
+                        s_callback(BUTTON_EVT_HELLO_PRESS, change_time[i]);
+                    }
+                }
+            } else {
                 if (pressed) {
                     voice_press_time = change_time[i];
                     voice_armed = true;
                     voice_long = false;
                     s_callback(BUTTON_EVT_VOICE_DOWN, change_time[i]);
+                    if (hello_armed) {
+                        combo = true;
+                        combo_fired = false;
+                        combo_start = change_time[i];
+                    }
                 } else if (voice_armed) {
                     voice_armed = false;
-                    s_callback(voice_long ? BUTTON_EVT_VOICE_RELEASE : BUTTON_EVT_VOICE_SHORT,
-                               change_time[i]);
+                    if (combo) {
+                        combo = false;
+                        hello_armed = false;
+                    } else {
+                        s_callback(voice_long ? BUTTON_EVT_VOICE_RELEASE : BUTTON_EVT_VOICE_SHORT,
+                                   change_time[i]);
+                    }
                 }
-            } else {
-                pair_press_time = change_time[i];
-                pair_reported = !pressed;
             }
         }
 
-        /* 按键2按住达到阈值：判定为长按 */
-        if (voice_armed && !voice_long &&
+        /* 组合键按满 8 秒：恢复出厂（只报一次，之后的松开什么都不做） */
+        if (combo && !combo_fired &&
+            now - combo_start >= (int64_t)BOARD_BTN_FACTORY_RESET_MS * 1000) {
+            combo_fired = true;
+            s_callback(BUTTON_EVT_FACTORY_RESET, now);
+        }
+
+        /* 按键2按住达到阈值：判定为长按（组合键期间不判定） */
+        if (voice_armed && !voice_long && !combo &&
             now - voice_press_time >= (int64_t)BOARD_BTN_LONG_PRESS_MS * 1000) {
             voice_long = true;
             s_callback(BUTTON_EVT_VOICE_LONG, now);
-        }
-
-        if (!pair_reported &&
-            now - pair_press_time >= (int64_t)BOARD_BTN_PAIR_HOLD_MS * 1000) {
-            pair_reported = true;
-            s_callback(BUTTON_EVT_PAIR_HOLD, now);
         }
     }
 }

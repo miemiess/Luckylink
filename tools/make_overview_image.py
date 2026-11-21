@@ -90,7 +90,7 @@ def dot(cx, ctop, r, fill, ring=colors.HexColor("#9aa5b1")):
 c.setFillColor(colors.white)
 c.rect(0, 0, W, H, stroke=0, fill=1)
 text(40, 26, "LuckyLink 挂坠和手机 APP 怎么配合", 34, "YHB", INK)
-text(40, 76, "挂坠只连一部手机（主人）。没连上手机时，问候、录音、确认结果都先存在挂坠里，连上后自动补发；已收到的留言照样能播放。",
+text(40, 76, "挂坠只连一部手机（主人）。未绑定时睡眠，按任一键唤醒后 2 分钟内可配对；两键同时按住 8 秒恢复出厂。离线时的问候、录音会在连上后补发。",
      16, "YH", MUTED)
 
 # ---------------- 左：两个按键 ----------------
@@ -107,7 +107,7 @@ text(75, 379, "按住（超过 0.6 秒）：录音，红色小灯亮，", 16)
 text(75, 405, "松开结束，录音自动传给手机（最长 30 秒）", 16)
 
 # ---------------- 中：挂坠 ⇄ 手机 ----------------
-panel(520, 120, 560, 330, "挂坠 ⇄ 手机 APP 传什么")
+panel(520, 120, 560, 330, "挂坠和手机 APP 之间传什么")
 box(545, 175, 110, 240, colors.HexColor("#fff7e6"), colors.HexColor("#e0b25a"), 22)
 text(600, 270, "挂坠", 22, "YHB", anchor="center")
 box(945, 175, 110, 240, colors.HexColor("#e8f0fb"), colors.HexColor("#7aa2d6"), 22)
@@ -134,11 +134,11 @@ lights = [
     ("#ffc800", "黄色呼吸（忽明忽暗）", "家人发来问候，按按键 1 确认"),
     ("#ffc800", "黄色闪烁（一亮一灭）", "有留言还没听，短按播放"),
     ("#ff2020", "红色呼吸", "电量低，请充电"),
-    ("#2563eb", "蓝色闪烁", "配对中（长按配对键 5 秒打开）"),
+    ("#2563eb", "蓝色闪烁", "等待配对（未绑定时按任一键唤醒，2 分钟）"),
     ("#2563eb", "蓝色常亮", "没有连上手机"),
     ("#2b2b2b", "不亮", "已连上手机，空闲"),
 ]
-top = 172
+top = 166
 for i, (color, name, meaning) in enumerate(lights):
     text(1125, top + 14, str(i + 1), 15, "YHB", MUTED)
     if color is None:
@@ -147,7 +147,7 @@ for i, (color, name, meaning) in enumerate(lights):
         c.setFillColor(colors.white)
         c.circle(1170, y(top + 25), 15, stroke=1, fill=1)
         c.setDash()
-        text(1170, top + 16, "♪", 15, "YH", MUTED, anchor="center")
+        text(1170, top + 15, "叮", 14, "YHB", MUTED, anchor="center")
     elif i == 1:
         dot(1170, top + 25, 15, "#2b2b2b")
         dot(1192, top + 34, 6, "#ff2020", colors.HexColor("#ff2020"))
@@ -166,8 +166,8 @@ for i, (color, name, meaning) in enumerate(lights):
                 c.line(1170 + dx * 0.8, y(top + 25 + dy * 0.8), 1170 + dx, y(top + 25 + dy))
     text(1205, top + 6, name, 17, "YHB")
     text(1205, top + 32, meaning, 15, color=MUTED)
-    top += 72
-text(1125, top + 4, "录音时大灯熄灭，由红色小灯表示。", 13, color=MUTED)
+    top += 70
+text(1125, top - 2, "录音时大灯熄灭，由红色小灯表示。", 13, color=MUTED)
 
 # ---------------- 左下：播放列表 ----------------
 panel(30, 470, 1050, 250, "留言播放列表（存在挂坠上，手机看到的就是它）")
@@ -196,15 +196,15 @@ for i, r in enumerate(["• 发新留言（排到最后）", "• 查看挂坠�
 panel(30, 740, 1050, 240, "家人问候：黄灯怎么亮、怎么取消")
 seg_top, seg_h = 805, 40
 x = 60
-segments = [("黄灯呼吸 5 分钟", 210, "#ffe08a"), ("暂停 10 分钟（灯灭）", 300, "#e5e7eb"),
-            ("呼吸 5 分钟", 150, "#ffe08a"), ("暂停 10 分钟", 180, "#e5e7eb"), ("……", 70, "#ffffff")]
+segments = [("黄灯呼吸 5 分钟", 190, "#ffe08a"), ("暂停 10 分钟（灯灭）", 260, "#e5e7eb"),
+            ("呼吸 5 分钟", 140, "#ffe08a"), ("暂停 10 分钟", 170, "#e5e7eb"), ("……", 60, "#ffffff")]
 for label, w, fill in segments:
     box(x, seg_top, w, seg_h, colors.HexColor(fill), LINE, 6)
     text(x + w / 2, seg_top + 10, label, 15, anchor="center")
     x += w + 4
 text(x + 8, seg_top + 10, "累计 12 小时", 15, "YHB", DOWN)
-text(60, 865, "✔ 黄灯呼吸时按按键 1 → 灯灭，手机收到“已确认”", 17, "YHB", UP)
-text(60, 897, "✘ 12 小时都没确认 → 自动取消，手机收到“超时”", 17, "YHB", DOWN)
+text(60, 865, "确认：黄灯呼吸时按按键 1 → 灯灭，手机收到“已确认”", 17, "YHB", UP)
+text(60, 897, "超时：12 小时都没确认 → 自动取消，手机收到“超时”", 17, "YHB", DOWN)
 text(60, 931, "暂停期间灯是灭的，这时按按键 1 只是普通的打招呼。挂坠重启后会接着计时。", 15, color=MUTED)
 
 c.showPage()

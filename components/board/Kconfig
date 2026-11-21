@@ -1,0 +1,16 @@
+menu "LuckyLink board"
+
+    choice LUCKYLINK_BOARD
+        prompt "Target hardware"
+        default LUCKYLINK_BOARD_DEVBOARD
+        help
+            选择固件运行的硬件。引脚和板级参数见
+            components/board/include/board_config_<board>.h。
+
+        config LUCKYLINK_BOARD_DEVBOARD
+            bool "ALIENTEK DNESP32S3 dev board (demo)"
+        config LUCKYLINK_BOARD_PRODUCT
+            bool "LuckyLink product PCB"
+    endchoice
+
+endmenu

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "audio_hw.h"
+#include "board.h"
+#include "board_config.h"
 #include "audio_transfer.h"
 #include "buttons.h"
 #include "esp_log.h"
@@ -24,7 +26,6 @@
 #define OUTBOX_LEN              48      /* 待发 EVENT 帧：握手时最多 结果+状态+32 条问候+元数据+模式 */
 #define TX_CACHE_LEN            32      /* 最近处理过的 tx_id，用于重复请求的幂等应答 */
 #define TICK_MS                 10
-#define PAIRING_WINDOW_S        60
 
 #define HELLO_RETRY_US          (5 * 1000 * 1000)
 #define HELLO_ROUND_TRIES       3
@@ -1098,6 +1099,8 @@ static void handle_voice_release(int64_t time_us)
     set_state(LL_STATE_FINALIZING);
 }
 
+static void do_factory_reset(void);
+
 static void handle_button(button_event_t event, int64_t time_us)
 {
     static const char *const names[] = {
@@ -1106,9 +1109,17 @@ static void handle_button(button_event_t event, int64_t time_us)
         [BUTTON_EVT_VOICE_SHORT] = "VOICE short press",
         [BUTTON_EVT_VOICE_LONG] = "VOICE long press",
         [BUTTON_EVT_VOICE_RELEASE] = "VOICE key released",
-        [BUTTON_EVT_PAIR_HOLD] = "BOOT held 5s",
+        [BUTTON_EVT_FACTORY_RESET] = "Both keys held 8s",
     };
     ESP_LOGI(TAG, "%s", names[event]);
+
+    /* 未绑定（配对广播态）时没有主人，问候和录音都没人收：按键只用于唤醒和恢复出厂 */
+    ble_link_state_t link;
+    ble_service_get_state(&link);
+    if (!link.has_owner && event != BUTTON_EVT_FACTORY_RESET) {
+        set_message("Not paired: open the app to pair");
+        return;
+    }
 
     switch (event) {
     case BUTTON_EVT_HELLO_PRESS:
@@ -1132,9 +1143,8 @@ static void handle_button(button_event_t event, int64_t time_us)
     case BUTTON_EVT_VOICE_RELEASE:
         handle_voice_release(time_us);
         break;
-    case BUTTON_EVT_PAIR_HOLD:
-        ble_service_open_pairing_window(PAIRING_WINDOW_S);
-        set_message("Pairing window open %ds", PAIRING_WINDOW_S);
+    case BUTTON_EVT_FACTORY_RESET:
+        do_factory_reset();
         break;
     }
 }
@@ -1300,6 +1310,20 @@ static void do_factory_reset(void)
     reset_session();
     set_state(LL_STATE_IDLE);
     set_message("Factory reset done");
+    /* 恢复出厂后回到未绑定睡眠态，等按键唤醒后重新配对（规范 7.2） */
+    indicators_notify_fault();
+    vTaskDelay(pdMS_TO_TICKS(700));     /* 让红色闪烁和日志可见 */
+    board_enter_deep_sleep("FACTORY RESET");
+}
+
+/* 未绑定且配对窗口已结束：回到未绑定睡眠态 */
+static void pairing_timeout_service(void)
+{
+    ble_link_state_t link;
+    ble_service_get_state(&link);
+    if (link.has_owner || link.pairing_remaining_s > 0) return;
+    ESP_LOGI(TAG, "pairing window over without a bond, going to sleep");
+    board_enter_deep_sleep("NOT PAIRED");
 }
 
 static void update_snapshot(void)
@@ -1388,6 +1412,7 @@ static void controller_task(void *arg)
         if (now - last_second >= pdMS_TO_TICKS(1000)) {
             last_second = now;
             ble_service_tick();
+            pairing_timeout_service();
             family_tick();
             handle_link_changed();
         }
@@ -1465,6 +1490,14 @@ esp_err_t app_controller_start(void)
     }
     ESP_LOGI(TAG, "protocol v%d self-test passed", LL_PROTOCOL_VERSION);
 
+    /* 绑定生命周期（规范 7.2）：未绑定时，只有按键唤醒才开放配对，
+     * 上电、复位等其他启动方式直接回到睡眠 */
+    const bool bound = ble_service_is_bound();
+    if (!bound && !board_woken_by_button()) {
+        ESP_LOGI(TAG, "not paired, sleeping until a key is pressed");
+        board_enter_deep_sleep("NOT PAIRED");
+    }
+
     esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs);
     if (ret != ESP_OK) return ret;
     uint8_t play = 1;
@@ -1500,10 +1533,15 @@ esp_err_t app_controller_start(void)
     };
     ret = ble_service_init(&callbacks, APP_FW_VERSION, inbox_store_capacity());
     if (ret != ESP_OK) return ret;
+    if (!bound) {
+        /* 按键唤醒：开放配对广播，单次 2 分钟 */
+        ble_service_open_pairing_window(BOARD_PAIRING_WINDOW_S);
+        set_message("Pairing open for %ds", BOARD_PAIRING_WINDOW_S);
+    }
 
     /* 上电时留下的接收中留言保留，等 APP 重连后续传 */
     set_state(clip_store_pending(NULL) ? LL_STATE_CLIP_PENDING : LL_STATE_IDLE);
-    set_message("%s ready", ble_service_device_name());
+    if (bound) set_message("%s ready", ble_service_device_name());
 
     if (xTaskCreate(controller_task, "app_ctrl", 6144, NULL, 8, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;

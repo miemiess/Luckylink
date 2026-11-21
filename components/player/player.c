@@ -61,6 +61,7 @@ static int load_chunk(const play_command_t *command, uint32_t offset)
         return -1;
     }
     const size_t samples = len / 2;
+    audio_hw_apply_volume(s_mono, samples);
     for (size_t i = 0; i < samples; ++i) {
         s_stereo[i * 2] = s_mono[i];
         s_stereo[i * 2 + 1] = s_mono[i];

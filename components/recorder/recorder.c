@@ -75,7 +75,7 @@ static bool poll_stop(int64_t *cutoff_us)
     return false;
 }
 
-/* 读一块 I2S 数据并取左声道，返回单声道字节数；出错返回 -1 */
+/* 读一块 I2S 数据，取左声道，按板级配置抽取到 16 kHz 并放大，返回单声道字节数；出错返回 -1 */
 static int read_mono_chunk(uint8_t *out)
 {
     size_t got = 0;
@@ -89,10 +89,17 @@ static int read_mono_chunk(uint8_t *out)
         ESP_LOGE(TAG, "I2S overflow, samples lost");
         return -1;
     }
-    const size_t frames = got / STEREO_FRAME_BYTES;
+    const size_t frames = got / STEREO_FRAME_BYTES / BOARD_MIC_DECIMATION;
     int16_t *mono = (int16_t *)out;
     for (size_t i = 0; i < frames; ++i) {
-        mono[i] = s_stereo[i * 2];
+        int32_t sum = 0;
+        for (int k = 0; k < BOARD_MIC_DECIMATION; ++k) {
+            sum += s_stereo[(i * BOARD_MIC_DECIMATION + k) * 2];
+        }
+        int32_t sample = sum * BOARD_MIC_DIGITAL_GAIN / BOARD_MIC_DECIMATION;
+        if (sample > INT16_MAX) sample = INT16_MAX;
+        if (sample < INT16_MIN) sample = INT16_MIN;
+        mono[i] = (int16_t)sample;
     }
     return (int)(frames * 2);
 }

@@ -246,9 +246,9 @@ static void check_authorization(uint16_t conn_handle)
     const bool is_owner = s_has_owner && ble_addr_cmp(&desc.peer_id_addr, &s_owner) == 0;
     if (desc.sec_state.bonded && is_owner) {
         ESP_LOGI(TAG, "owner reconnected");
-    } else if (desc.sec_state.bonded && pairing_window_open()) {
-        /* 配对窗口内的第一个新绑定成为所有者，旧所有者的绑定作废 */
-        if (s_has_owner) ble_store_util_delete_peer(&s_owner);
+    } else if (desc.sec_state.bonded && !s_has_owner && pairing_window_open()) {
+        /* 未绑定时的配对窗口内，第一个完成绑定的手机成为所有者。
+         * 已有所有者时不接受新绑定，换手机只能先恢复出厂（规范 7.2） */
         s_owner = desc.peer_id_addr;
         s_has_owner = true;
         save_owner();
@@ -396,6 +396,18 @@ static esp_err_t load_identity(void)
     ret = nvs_get_blob(s_nvs, KEY_OWNER, &s_owner, &size);
     s_has_owner = (ret == ESP_OK && size == sizeof(s_owner));
     return ESP_OK;
+}
+
+bool ble_service_is_bound(void)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return false;
+    ble_addr_t owner;
+    size_t size = sizeof(owner);
+    const bool bound = nvs_get_blob(nvs, KEY_OWNER, &owner, &size) == ESP_OK &&
+                       size == sizeof(owner);
+    nvs_close(nvs);
+    return bound;
 }
 
 esp_err_t ble_service_init(const ble_service_callbacks_t *callbacks, const char *fw_version,

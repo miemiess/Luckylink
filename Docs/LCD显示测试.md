@@ -12,13 +12,13 @@
 
 LCD 现在用作 LuckyLink 演示的状态界面（见 README）：右上角的小圆点模拟产品的中央 RGB 灯，上半屏显示连接、主状态、电量、问候和录音片段，下半屏滚动显示调试日志。LCD 由 `board_init()` 初始化，失败只记录日志，其余功能照常运行。早期的 `Test success` 启动画面已经移除。
 
-在 ESP-IDF 环境中运行 `idf.py build`，再运行 `idf.py -p COM5 flash monitor`。屏幕需接到开发板对应 SPI LCD 接口；SPI2 总线由 LCD 独占使用。I2C 总线和 XL9555 由 `components/board/board.c` 统一管理，LCD 的复位和背光通过它控制。
+在 ESP-IDF 环境中运行 `idf.py build`，再运行 `idf.py -p COM5 flash monitor`。屏幕需接到开发板对应 SPI LCD 接口；SPI2 总线由 LCD 独占使用。I2C 总线和 XL9555 由 `components/board/board_devboard.c` 统一管理，LCD 的复位和背光通过它控制。
 
 `components/board/include/lcd_font.h` 的 ASCII 字库（12 / 16 / 24 / 32 四种字号）摘自上述厂商例程，保留原作者版权说明。驱动使用分块绘制，并等待每块 DMA 传输结束后再复用缓冲区。
 
 ## 驱动接口
 
-接口声明和说明在 `components/board/include/lcd.h`，引脚定义在 `board_config.h`。`board_init()` 会调用 `lcd_init()`，之后可以在任意任务里调用其余函数。
+接口声明和说明在 `components/board/include/lcd.h`，引脚定义在 `board_config_devboard.h`。`board_init()` 会调用 `lcd_init()`，之后可以在任意任务里调用其余函数。
 
 | 分类 | 函数 |
 | --- | --- |

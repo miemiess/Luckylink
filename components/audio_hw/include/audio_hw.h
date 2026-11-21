@@ -1,15 +1,19 @@
 /*
- * 音频硬件：ES8388 编解码器 + I2S0 全双工（开发板专用）。
+ * 音频硬件：录音（recorder）和播放（player）用到的 I2S 通道。
  *
- * 录音（recorder）和播放（player）共用同一个 I2S 控制器和编解码器：
- *  - RX 通道读麦克风，TX 通道写喇叭，两者共用时钟，可以分别启停；
- *  - ADC 和 DAC 一直上电，播放时才打开 DAC 输出和喇叭功放；
- *  - 录音与播放互斥由业务控制器保证，本模块不做仲裁。
- * 产品使用独立的 I2S 麦克风和 MAX98357A，只需替换本模块。
+ * 按板级配置 BOARD_AUDIO_ES8388 选择实现：
+ *  - audio_hw_es8388.c（开发板）：ES8388 编解码器 + I2S0 全双工，RX/TX 共用时钟；
+ *    ADC 和 DAC 一直上电，播放时才打开 DAC 输出和喇叭功放。
+ *  - audio_hw_discrete.c（产品板）：ICS-43434 麦克风用 I2S0 RX，MAX98357A 用 I2S1 TX，
+ *    两个通道互相独立；功放不能关断，空闲时停止 TX 时钟即无输出。
+ * 两种实现对上层的数据格式相同：16 kHz（麦克风为 16 kHz × BOARD_MIC_DECIMATION）、
+ * 16 位立体声帧，麦克风数据在左声道。录音与播放互斥由业务控制器保证，本模块不做仲裁。
  */
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "driver/i2s_std.h"
 #include "esp_err.h"
 
@@ -27,5 +31,8 @@ i2s_chan_handle_t audio_hw_tx(void);
 esp_err_t audio_hw_rx_start(void);
 void audio_hw_rx_stop(void);
 
-/* 打开 / 关闭 DAC 输出和喇叭功放 */
+/* 打开 / 关闭喇叭输出（开发板：DAC 输出和功放使能；产品板：无操作） */
 esp_err_t audio_hw_speaker(bool on);
+
+/* 播放前对单声道样本做软件音量（开发板音量在 ES8388 里调，此函数不改数据） */
+void audio_hw_apply_volume(int16_t *samples, size_t count);

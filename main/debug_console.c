@@ -64,8 +64,11 @@ static void run_command(char *line)
         buttons_inject(BOARD_BTN_VOICE, true);
     } else if (strcmp(line, "release") == 0) {
         buttons_inject(BOARD_BTN_VOICE, false);
-    } else if (strcmp(line, "pair") == 0) {
-        click(BOARD_BTN_PAIR, 5200);
+    } else if (strcmp(line, "factory") == 0) {
+        /* 两个键同时按住 8 秒：恢复出厂后进入睡眠 */
+        buttons_inject(BOARD_BTN_HELLO | BOARD_BTN_VOICE, true);
+        vTaskDelay(pdMS_TO_TICKS(BOARD_BTN_FACTORY_RESET_MS + 500));
+        buttons_inject(BOARD_BTN_HELLO | BOARD_BTN_VOICE, false);
     } else if (strcmp(line, "status") == 0) {
         print_status();
     } else if (strcmp(line, "reset") == 0) {

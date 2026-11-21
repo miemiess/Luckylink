@@ -1,4 +1,5 @@
 #include "audio_hw.h"
+/* 开发板：ES8388 编解码器 + I2S0 全双工（BOARD_AUDIO_ES8388 = 1） */
 
 #include "board.h"
 #include "board_config.h"
@@ -153,4 +154,10 @@ esp_err_t audio_hw_speaker(bool on)
     esp_err_t ret = codec_write_table(regs, sizeof(regs) / sizeof(regs[0]));
     const esp_err_t pin = board_xl9555_write(BOARD_XL_SPK_EN, on ? 0 : BOARD_XL_SPK_EN);
     return ret != ESP_OK ? ret : pin;
+}
+
+void audio_hw_apply_volume(int16_t *samples, size_t count)
+{
+    (void)samples;
+    (void)count;        /* 音量由 ES8388 输出寄存器控制（BOARD_SPK_VOLUME） */
 }

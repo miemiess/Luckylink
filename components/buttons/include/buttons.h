@@ -1,14 +1,14 @@
 /*
- * 按键去抖与短按/长按判定（开发规范 5.1）。
+ * 按键去抖、短按/长按与组合键判定（开发规范 5.1、7.2）。
  *  - 按下、松开各需稳定 30 ms；
- *  - 按键1（HELLO）只在有效按下时产生一次事件，长按不连发；
+ *  - 按键1（HELLO）在**松开**时产生一次 HELLO_PRESS（为了能识别组合键），长按不连发；
  *  - 按键2（VOICE）：
  *      按下      -> VOICE_DOWN（用于立即停止播放）
  *      600 ms 内松开 -> VOICE_SHORT（短按，播放）
  *      按住达到 600 ms -> VOICE_LONG（长按，开始录音），之后松开 -> VOICE_RELEASE
- *    松开事件带有松开时刻，用作录音截止点；
- *  - 上电时已经按住的键不产生任何事件，必须先松开再按；
- *  - BOOT 键持续按住 5 秒产生一次配对事件。
+ *  - 组合键：两个键在各自功能生效之前同时按住（按键2还没判定为长按），
+ *    两个键的单独功能都取消；持续 8 秒产生一次 FACTORY_RESET，提前松开则什么都不做；
+ *  - 上电时已经按住的键不产生任何事件，必须先松开再按。
  * 回调在按键任务里执行，只应做入队之类的快速操作。
  */
 #pragma once
@@ -23,11 +23,11 @@ typedef enum {
     BUTTON_EVT_VOICE_SHORT,
     BUTTON_EVT_VOICE_LONG,
     BUTTON_EVT_VOICE_RELEASE,
-    BUTTON_EVT_PAIR_HOLD,
+    BUTTON_EVT_FACTORY_RESET,
 } button_event_t;
 
 /* time_us：事件发生的时刻（esp_timer 时间）。按下/松开为电平开始变化的时刻，
- * 不含去抖等待；VOICE_LONG 为达到长按阈值的时刻 */
+ * 不含去抖等待；VOICE_LONG / FACTORY_RESET 为达到阈值的时刻 */
 typedef void (*buttons_callback_t)(button_event_t event, int64_t time_us);
 
 esp_err_t buttons_init(buttons_callback_t callback);

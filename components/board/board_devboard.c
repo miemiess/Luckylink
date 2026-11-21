@@ -2,9 +2,12 @@
 
 #include "board_config.h"
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "lcd.h"
 
 #define XL9555_REG_INPUT    0x00    /* 0x00/0x01：输入端口 0/1 */
@@ -151,6 +154,39 @@ uint8_t board_buttons_read(void)
         s_buttons_last = buttons;
     }
     return s_buttons_last;
+}
+
+bool board_woken_by_button(void)
+{
+    const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    return cause == ESP_SLEEP_WAKEUP_EXT0 || cause == ESP_SLEEP_WAKEUP_EXT1;
+}
+
+void board_enter_deep_sleep(const char *message)
+{
+    board_rec_led_set(false);
+    board_xl9555_write(BOARD_XL_SPK_EN, BOARD_XL_SPK_EN);   /* 喇叭功放关闭 */
+
+    /* 开发板演示：屏幕留一句提示（睡眠期间 LCD 仍然通电，内容会保留） */
+    if (message) {
+        lcd_clear(LCD_BLACK);
+        lcd_show_string(10, 90, message, 24, LCD_CYAN);
+        lcd_show_string(10, 130, BOARD_WAKE_HINT, 16, LCD_WHITE);
+    }
+
+    /* 等按键都松开，并读一次 XL9555 输入寄存器清掉它的中断，否则会立刻被唤醒 */
+    for (int i = 0; i < 500; ++i) {
+        uint16_t levels = 0;
+        board_xl9555_read(&levels);
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (gpio_get_level(BOARD_WAKE_GPIO) != BOARD_WAKE_LEVEL) break;
+    }
+    rtc_gpio_pullup_en(BOARD_WAKE_GPIO);
+    rtc_gpio_pulldown_dis(BOARD_WAKE_GPIO);
+    esp_sleep_enable_ext0_wakeup(BOARD_WAKE_GPIO, BOARD_WAKE_LEVEL);
+    ESP_LOGI(TAG, "entering deep sleep, wake on GPIO%d", BOARD_WAKE_GPIO);
+    vTaskDelay(pdMS_TO_TICKS(50));      /* 让日志输出完 */
+    esp_deep_sleep_start();
 }
 
 void board_rgb_set(uint8_t r, uint8_t g, uint8_t b)
