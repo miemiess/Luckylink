@@ -12,16 +12,9 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
-/* 命令从主控制台读：产品板是 Type-C 原生 USB（USB Serial/JTAG），开发板是 UART0 */
-#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+/* 命令从主控制台读：Type-C 原生 USB（USB Serial/JTAG） */
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
-#define CONSOLE_PORT_NAME       "USB Serial/JTAG"
-#else
-#include "driver/uart.h"
-#define CONSOLE_UART            UART_NUM_0
-#define CONSOLE_PORT_NAME       "UART0"
-#endif
 #define CONSOLE_LINE_MAX        48
 
 static const char *TAG = "console";
@@ -89,11 +82,7 @@ static void run_command(char *line)
 
 static int read_char(uint8_t *ch)
 {
-#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
     return usb_serial_jtag_read_bytes(ch, 1, portMAX_DELAY);
-#else
-    return uart_read_bytes(CONSOLE_UART, ch, 1, portMAX_DELAY);
-#endif
 }
 
 static void console_task(void *arg)
@@ -115,7 +104,6 @@ static void console_task(void *arg)
 
 void debug_console_start(void)
 {
-#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
     /* 装驱动后让日志输出也改走驱动，避免驱动和直写寄存器两条路径抢同一个 FIFO。
      * 电脑没在读时，日志最多等 50 ms 就丢弃，不会卡住业务 */
     usb_serial_jtag_driver_config_t config = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
@@ -124,13 +112,6 @@ void debug_console_start(void)
         return;
     }
     usb_serial_jtag_vfs_use_driver();
-#else
-    /* 只安装接收；日志输出仍走默认的控制台 */
-    if (uart_driver_install(CONSOLE_UART, 256, 0, 0, NULL, 0) != ESP_OK) {
-        ESP_LOGW(TAG, "UART driver install failed, console disabled");
-        return;
-    }
-#endif
     xTaskCreate(console_task, "console", 3072, NULL, 2, NULL);
-    ESP_LOGI(TAG, "debug commands on %s", CONSOLE_PORT_NAME);
+    ESP_LOGI(TAG, "debug commands on USB Serial/JTAG (Type-C)");
 }

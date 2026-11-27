@@ -11,7 +11,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
-/* I2S 每次读取 20 ms：ES8388 输出 16 位立体声，左右声道都是同一路麦克风信号 */
+/* I2S 每次读取 20 ms：16 位立体声帧，麦克风数据在左声道 */
 #define CHUNK_FRAMES        AUDIO_HW_CHUNK_FRAMES
 #define STEREO_FRAME_BYTES  AUDIO_HW_FRAME_BYTES
 #define MONO_CHUNK_BYTES    (CHUNK_FRAMES * 2)
@@ -283,7 +283,7 @@ esp_err_t recorder_init(recorder_callback_t callback)
     s_queue = xQueueCreate(4, sizeof(command_t));
     if (!s_queue) return ESP_ERR_NO_MEM;
 
-    /* ES8388 和 I2S 由 audio_hw_init() 初始化 */
+    /* I2S 由 audio_hw_init() 初始化 */
     s_rx = audio_hw_rx();
     if (!s_rx) return ESP_ERR_INVALID_STATE;
     const i2s_event_callbacks_t callbacks = {.on_recv_q_ovf = on_receive_overflow};

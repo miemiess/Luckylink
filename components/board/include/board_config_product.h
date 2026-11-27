@@ -1,11 +1,11 @@
 /*
  * 板级配置：LuckyLink 产品 PCB（开发规范第 3 节"硬件与GPIO唯一映射"）。
- * 只能经 board_config.h 引用。
+ * 只能经 board_config.h 引用。本工作区只支持这一块硬件。
  *
- * 新板到手后要核实的项目都标了【待实测】，清单见 Docs/换板指南.md。
+ * 新板到手后要核实的项目都标了【待实测】，清单见 Docs/产品板指南.md。
  *
  * 模组：选型为 ESP32-S3-WROOM-1U-N8R8（2026-11-25），但 2026-11-27 正式 PCB 实测 Flash 只有 4MB，
- * 实装型号待核对，sdkconfig.product 按 4MB 配置。选型规格：8MB Flash，8MB 八线 PSRAM（固件不使用），
+ * 实装型号待核对，sdkconfig.defaults 按 4MB 配置。选型规格：8MB Flash，8MB 八线 PSRAM（固件不使用），
  * 外接天线（IPEX）。八线 PSRAM 占用 GPIO33～37，这些脚不能分配给板上功能。
  */
 #pragma once
@@ -18,9 +18,6 @@
 
 /* ---------------- 板子的能力 ---------------- */
 #define BOARD_HW_NAME                   "luckylink-pcb-v1"     /* 写入 INFO 特征 */
-#define BOARD_HAS_LCD                   0       /* 没有屏幕：不编译演示界面 */
-#define BOARD_HAS_XL9555                0
-#define BOARD_AUDIO_ES8388              0       /* 独立的 I2S 麦克风 + MAX98357A 功放 */
 #define BOARD_DEBUG_CONSOLE             1       /* Type-C（USB Serial/JTAG）调试命令；量产前改 0 */
 
 /* ---------------- 按键（低有效，内部上拉）----------------

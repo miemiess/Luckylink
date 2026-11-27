@@ -5,7 +5,7 @@
  *   录音灯          GPIO48，高有效
  *   中央 RGB 灯     WS2812 @ GPIO47，RMT 发送，亮度按 BOARD_RGB_MAX_BRIGHTNESS 缩放
  *
- * 【待实测】项目见 Docs/换板指南.md。
+ * 【待实测】项目见 Docs/产品板指南.md。
  */
 #include "board.h"
 

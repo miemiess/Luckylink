@@ -46,7 +46,7 @@ The protocol is built around reliable delivery. Anything important is persisted 
 
 ### 1.4 Current implementation status
 
-The firmware runs on a development board (ESP32-S3; the board's LCD shows a simulated status light). Everything in this guide is implemented. The full protocol has been tested end to end against the reference client `tools/luckylink_app.py` on a **Windows PC**. **No phone has been tested yet.** Treat the iOS and Android notes in section 10 as guidance that still needs verification on real phones.
+The firmware runs on the LuckyLink product PCB (ESP32-S3; earlier builds ran on a development board, whose support was removed on 2026-11-27). Everything in this guide is implemented. The full protocol has been tested end to end against the reference client `tools/luckylink_app.py` on a **Windows PC**. **No phone has been tested yet.** Treat the iOS and Android notes in section 10 as guidance that still needs verification on real phones.
 
 ---
 
@@ -105,7 +105,7 @@ Notes:
 Read it first after connecting. Example:
 
 ```json
-{"protocol":2,"device_id":"20d2769cff42a93591576098792ba11b","fw":"0.2.0","hw":"dnesp32s3-devboard",
+{"protocol":2,"device_id":"20d2769cff42a93591576098792ba11b","fw":"0.2.0","hw":"luckylink-pcb-v1",
  "audio":{"codec":1,"rate":16000,"channels":1,"bits":16,"max_ms":30000},
  "charging":"unknown","rx_audio":true,
  "inbox":{"capacity_bytes":1441792,"max_msgs":8,"max_ms":30000}}
@@ -666,26 +666,26 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | MSG_MOVE, tx 9, msg 3 → position 0, version 12 | `02 46 09 00 03 00 00 00 00 00 00 00 0c 00 00 00 00 00 00 00` |
 | CRC-32 of ASCII "123456789" | `0xCBF43926` |
 
-### 11.2 Testing with the development board
+### 11.2 Testing with the pendant
 
 - **Reference client:** `tools/luckylink_app.py` (Python 3 + bleak) implements every flow in this guide. Run it to see the expected behavior, or capture its traffic as a reference: `--app-hello`, `--send file.wav`, `--send-tone 3000`, `--send-list send/messages.json`, `--move ID POS`, `--delete ID`, `--clear-list`, `--play-mode on|off`, `--drop-every N` (fault injection).
 - **Test audio:** `send/` contains six WAV files and `messages.json`.
-- **Serial console** (USB-UART port, 115200 baud), to simulate the elder without touching the board:
+- **Debug console** (the pendant's Type-C port, native USB; open it with `idf.py -p COMx monitor --no-reset`, because a plain monitor resets the chip), to simulate the elder without touching the buttons:
 
 | Command | Effect |
 |---|---|
 | `hello` | Button 1 press |
 | `short` | Button 2 short press |
 | `rec 3000` | Record for 3 s |
-| `factory` | Hold both buttons for 8 s (factory reset, then sleep) |
+| `factory` | Hold both buttons for 8 s (factory reset) |
 | `tone 2000` | Add a 2 s test message to the playlist |
 | `inbox` | Print the playlist |
 | `fh 300` | Move the family-hello timer forward 300 s (`fh 43200` triggers the 12 h timeout) |
 | `status` | Print the state |
-| `reset` | Factory reset (directly, then sleep) |
+| `reset` | Factory reset (directly) |
 
-- **Dev board mapping:** KEY0 = button 1, KEY1 = button 2. The LCD shows "NOT PAIRED" while the unpaired board is asleep. Press BOOT to wake the dev board and open the pairing window. On the product, press either button. The status light is the dot in the LCD's top-right corner. The lower half of the LCD shows live logs.
-- **Test manual:** `Docs/LuckyLink测试手册.pdf` (Chinese) has step-by-step cases T01–T20 with the expected screen and log output.
+- **Buttons:** button 1 = SW5, button 2 = SW4. An unpaired pendant sleeps; press either button to wake it and open the pairing window. During the current bring-up, deep sleep is disabled in firmware, so an unpaired pendant keeps its pairing window open.
+- **Demo walkthrough:** the README's "演示步骤" section (Chinese) lists the end-to-end cases.
 
 ### 11.3 App acceptance checklist
 

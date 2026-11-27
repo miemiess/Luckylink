@@ -269,7 +269,7 @@ class LocalStore:
 
     def add_message(self, label: str, pcm: bytes) -> dict:
         items = self.load_outbox()
-        # 用秒级时间戳做 ID：每台设备单调递增，也不会和开发板 tone 命令生成的小 ID 冲突
+        # 用秒级时间戳做 ID：每台设备单调递增，也不会和挂坠 tone 调试命令生成的小 ID 冲突
         last = max([item["id"] for item in items] + [0])
         msg_id = max(int(time.time()), last + 1)
         path = self.dir / f"msg_{msg_id}.pcm"
@@ -448,7 +448,7 @@ class Session:
         result = await self.request(OP_SESSION_HELLO, arg0=PROTOCOL_VERSION)
         if result["status"] != 0:
             raise RuntimeError(f"握手失败：{status_name(result['status'])}")
-        print(f"握手完成，MTU {self.client.mtu_size}。现在可以按开发板上的按键了。")
+        print(f"握手完成，MTU {self.client.mtu_size}。现在可以按挂坠上的按键了。")
         inbox = info.get("inbox", {})
         print(f"设备收件箱容量 {inbox.get('capacity_bytes', 0) / 32000:.0f} 秒，"
               f"最多 {inbox.get('max_msgs', 0)} 条")
@@ -842,7 +842,7 @@ async def main_async(args) -> int:
         print("正在扫描 LuckyLink 设备……")
         device = await find_device(args)
         if device is None:
-            print("  没有找到设备。首次配对时，按一下开发板 BOOT 唤醒，屏幕显示 PAIRING 后再连接。")
+            print("  没有找到设备。首次配对时，按一下挂坠任一按键唤醒（RGB 灯蓝色闪烁）后再连接。")
             continue
         print(f"找到 {device.name or '(无名称)'}，正在连接……")
         try:
@@ -857,7 +857,7 @@ async def main_async(args) -> int:
                 await Session(client, args).run(stop_at)
         except (BleakError, TimeoutError, RuntimeError, OSError, asyncio.TimeoutError) as error:
             print(f"连接中断：{error or type(error).__name__}")
-            print("  如果是第一次连接：按一下开发板 BOOT 唤醒，在屏幕显示 PAIRING 后 120 秒内连接。")
+            print("  如果是第一次连接：按一下挂坠任一按键唤醒，RGB 灯蓝色闪烁后 120 秒内连接。")
             print("  如果设备恢复过出厂设置：用 --unpair 删除电脑上的旧配对后再连。")
         await asyncio.sleep(2.0)
     return 0

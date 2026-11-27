@@ -1,5 +1,5 @@
 #include "audio_hw.h"
-/* 产品板：ICS-43434 数字麦克风（I2S0 RX）+ MAX98357A 功放（I2S1 TX），BOARD_AUDIO_ES8388 = 0 */
+/* ICS-43434 数字麦克风（I2S0 RX）+ MAX98357A 功放（I2S1 TX） */
 
 #include "board_config.h"
 #include "esp_log.h"
@@ -12,7 +12,7 @@ static i2s_chan_handle_t s_tx;
 
 /* 麦克风：输出 24 位数据、占 32 位时隙、LR 接地为左声道。
  * 数据位宽设为 16 位、时隙 32 位，驱动只取每个时隙的高 16 位，上层仍是 16 位立体声帧。
- * 【待实测】若录音全是噪声或全 0，检查时隙对齐（见 Docs/换板指南.md） */
+ * 【待实测】若录音全是噪声或全 0，检查时隙对齐（见 Docs/产品板指南.md） */
 static esp_err_t mic_init(void)
 {
     i2s_chan_config_t channel_config =

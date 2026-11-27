@@ -1,5 +1,5 @@
 # LuckyLink 分区表：按产品的 4MB Flash、无 OTA 布局（开发规范 6.3）。
-# 开发板实际是 16MB Flash，只使用前 4MB。
+# 正式 PCB 实测 Flash 为 4MB。
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 phy_init, data, phy,     0xf000,   0x1000
