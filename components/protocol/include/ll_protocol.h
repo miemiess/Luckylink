@@ -68,7 +68,15 @@ typedef enum {
     LL_EVT_PLAYLIST          = 0x8D,
     LL_EVT_APP_HELLO_RESULT  = 0x8E,
     LL_EVT_ERROR             = 0x8F,
+    LL_EVT_FACTORY_RESET     = 0x90,    /* 挂坠已恢复出厂，随后断开并睡眠；参数全为 0 */
 } ll_event_type_t;
+
+/* 扫描响应里的厂商数据（APP 不连接就能判断挂坠是否已绑定）：
+ * 公司 ID 0xFFFF（蓝牙规范保留给测试用，量产前换成正式 ID）、格式版本、标志、device_id 前 8 字节 */
+#define LL_ADV_COMPANY_ID       0xFFFF
+#define LL_ADV_FORMAT           1
+#define LL_ADV_FLAG_PAIRED      0x01    /* 已绑定；为 0 表示处于配对广播态（出厂或刚恢复出厂） */
+#define LL_ADV_DEVICE_ID_LEN    8
 
 /* 状态码 */
 typedef enum {
@@ -146,7 +154,7 @@ typedef enum {
 typedef struct {
     uint8_t version;
     uint8_t opcode;
-    uint16_t tx_id;
+    uint16_t tx_id;         /* 1..65535，到 65535 后回绕到 1（0 不合法） */
     uint32_t object_id;
     uint32_t arg0;
     uint32_t arg1;

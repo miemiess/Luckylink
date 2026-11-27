@@ -57,13 +57,30 @@ The firmware runs on a development board (ESP32-S3; the board's LCD shows a simu
 | Item | Value |
 |---|---|
 | Advertising data | Flags + complete list of 128-bit service UUIDs (`b7e10000-…`) |
-| Scan response | Complete local name `LuckyLink-XXXX` |
+| Scan response | Complete local name `LuckyLink-XXXX` + manufacturer data (below) |
 | Advertising interval | 100–150 ms, connectable, general discoverable |
 | Connections | One at a time. While connected, the pendant does not advertise. |
 
 `XXXX` is the last 2 bytes of the device ID in upper-case hex. The name is only for humans. **Identify devices by `device_id` from the INFO characteristic, never by MAC address or by the OS-assigned identifier.** iOS hides MAC addresses, and phones may see a different address after bonding.
 
 Filter scans by the service UUID; the name is in the scan response, which some scans don't collect.
+
+**Manufacturer data in the scan response** (added 2026-11-25) tells you, without connecting, whether a charm is paired:
+
+| Bytes | Content |
+|---:|---|
+| 0..1 | Company ID `0xFFFF` (little-endian `ff ff`; the Bluetooth SIG test ID, to be replaced by an assigned ID before production) |
+| 2 | Format version, `1` |
+| 3 | Flags: bit 0 = 1 **paired**; 0 = in its pairing window (new, or just factory reset). Other bits are reserved (0). |
+| 4..11 | First 8 bytes of `device_id` |
+
+Android `getManufacturerSpecificData(0xFFFF)` and bleak `manufacturer_data[0xFFFF]` return the payload without the company ID (so flags are at index 1). iOS `kCBAdvDataManufacturerData` includes the company ID as its first 2 bytes (flags at index 3).
+
+Use it to:
+- hide charms that are already paired (flag bit 0 = 1) from the "add a charm" list;
+- spot your own charm after a factory reset: it advertises with your `device_id` prefix and bit 0 = 0 (see 2.4).
+
+**Other phones can see a paired charm.** It keeps advertising so its owner can reconnect at any time, so any BLE scanner sees it. They cannot use it: a phone that pairs is rejected and disconnected, and an unpaired connection is dropped after 30 s. INFO is readable without encryption, so `device_id` and firmware version are visible to anyone who connects.
 
 ### 2.2 GATT service
 
@@ -115,12 +132,16 @@ The pendant uses LE Secure Connections, "Just Works" (no PIN), with bonding. It 
 | **Unpaired, asleep** | Powered on or reset with no owner; pairing window timed out; factory reset done | Radio off, deep sleep. **Not advertising — the app cannot find it.** | Any button press wakes it → pairing |
 | **Pairing** | Woken by a button while unpaired | Advertises and accepts a bond for **one 2-minute window** (not restarted by connects/disconnects). Light blinks blue. Buttons do nothing else (no owner to deliver to). | A bond is stored → paired. 2 minutes without a bond → back to sleep. |
 | **Paired** | A bond was stored during pairing | Advertises for the owner only. Any other phone that pairs is rejected: its bond is deleted and it is disconnected. Once the bond is stored the pendant stays paired, even if the phone disconnects right away. | Factory reset |
-| **Factory reset** | Elder holds **both buttons for 8 seconds** | Deletes the bond **and all data** (hellos, clip, messages, family hello and results); play mode back to on | Goes straight to "unpaired, asleep" |
+| **Factory reset** | Elder holds **both buttons for 8 seconds** (also works while recording; the clip being recorded is discarded) | Deletes **all data** (hellos, clip, messages, family hello and results); play mode back to on; sends **FACTORY_RESET (0x90)** if the app is connected; then deletes the bond and disconnects | Goes straight to "unpaired, asleep" |
 
 What this means for the app:
 1. **Onboarding:** tell the user *"Press any button on the charm (the light starts blinking blue), then tap Continue within 2 minutes."* Then scan, connect, and trigger bonding (10.2, 10.3). If the light is not blinking, the charm is asleep or already paired.
 2. A charm that is **already paired to another phone** cannot be taken over. The only way is a factory reset on the charm (both buttons, 8 s).
 3. After a factory reset the phone still holds its old bond. Ask the user to **forget the device** in the phone's Bluetooth settings before pairing again (10.4).
+   How the app learns about a reset:
+   - **Connected at the time:** the app receives FACTORY_RESET (0x90) just before the pendant disconnects.
+   - **Not connected:** the charm is asleep and invisible. Once someone presses a button, it advertises with your `device_id` prefix and the paired flag cleared (2.1). A reconnect with the old bond also fails with a missing-key error (10.4).
+   - In both cases, treat everything the app knew about that charm as void (undelivered messages, pending family hello, playlist) and show "This charm was reset. Forget it in Bluetooth settings and pair again."
 4. An owner reconnects without any button press.
 5. Any connection that is not authorized within **30 seconds** is disconnected.
 6. There is no "re-pair" command over BLE. Pairing and reset are physical actions only.
@@ -151,7 +172,7 @@ What this means for the app:
 |---:|---:|---|---|
 | 0 | 1 | `version` | Always `2` |
 | 1 | 1 | `opcode` | See 6.1 |
-| 2 | 2 | `tx_id` | 1..65535, increments per command within one connection; 0 is invalid |
+| 2 | 2 | `tx_id` | 1..65535, increments per command within one connection; after 65535 wrap to 1 (0 is invalid) |
 | 4 | 4 | `object_id` | clip_id / event_id / msg_id / app_hello_id, or 0 |
 | 8 | 4 | `arg0` | |
 | 12 | 4 | `arg1` | |
@@ -222,7 +243,7 @@ Show users readable text ("The pendant is recording, please wait"), not codes.
 1. **One command in flight.** Send a CONTROL frame, then wait for the `COMMAND_RESULT` event whose `object_id` equals your `tx_id`, before sending the next command. Queue everything else.
 2. **Timeout and retry.** If no result arrives within **2 s**, resend the **exact same 20 bytes with the same tx_id**, up to 3 attempts in total. If all fail, disconnect and reconnect.
 3. **Idempotency.** The pendant caches its last 32 results. A repeated identical frame gets the cached result again and has no second side effect, so retries are safe. Reusing a tx_id with *different* content returns BAD_ARGUMENT. Never reuse tx_ids within a connection.
-4. **tx_id scope.** Restart at 1 on every new connection. Object IDs (event_id, clip_id, msg_id, app_hello_id) are permanent and never reset.
+4. **tx_id scope.** Restart at 1 on every new connection. After 65535 the next tx_id is 1 (skip 0). This is safe: a value comes back only after 65 535 newer commands, long after it left the 32-entry cache. Object IDs (event_id, clip_id, msg_id, app_hello_id) are permanent and never reset.
 5. **ATT success ≠ business success.** A successful GATT write only means the frame arrived. Always check `COMMAND_RESULT.status`.
 6. **Follow-up events.** Many commands produce more events right after the result, for example STATUS after GET_STATUS. They arrive in order on the EVENT characteristic.
 7. **Unsolicited events** (HELLO, PLAYLIST, PLAYBACK_*, …) can arrive at any time, including between a command and its result. Dispatch every event by type. Don't assume the next event is your result.
@@ -401,6 +422,7 @@ Fields not listed are 0. "Result" is the `COMMAND_RESULT.status`. Byte examples 
 | 0x8D | PLAYLIST | playlist version | short-press play 1/0 | number of messages in the playlist | End of a playlist push. Replace your playlist UI with the collected rows and remember the version. |
 | 0x8E | APP_HELLO_RESULT | app_hello_id | 0 confirmed / 1 timed out (12 h) | seconds waited | **Persist**, then ACK_HELLO_RESULT. Duplicates are possible. |
 | 0x8F | ERROR | related ID or 0 | module (below) | diagnostic (0) | Something was refused or failed; `status` holds the code. Show it or log it. |
+| 0x90 | FACTORY_RESET | 0 | 0 | 0 | The elder factory reset the charm; all its data is already gone, and it disconnects and sleeps within about a second. Sent once, only if you are connected; no acknowledgement. Handle as in 2.4 item 3. |
 
 ERROR `arg0` modules: 1 controller, 2 recorder, 3 clip store, 4 HELLO store, 5 clip upload, 6 message store, 7 message download, 8 player. Common cases:
 
@@ -497,7 +519,7 @@ App:     persist result → ACK_HELLO_RESULT(id)
 - During the 10-minute off phase the light is dark, so a button-1 press is a **normal HELLO**, not a confirmation.
 - The pendant keeps one pending family hello. A newer APP_HELLO replaces it. A result for ID N therefore also ends every older pending family hello: mark them as superseded.
 - The pending hello and its timer survive a pendant reboot (saved every minute).
-- If the pendant is not connected, queue the hello locally and send only the most recent one on reconnect, and only if it is less than 10 minutes old. Mark older ones "expired".
+- If the pendant is not connected, queue the hello locally and send only the most recent one on reconnect, and only if it is less than 10 minutes old. Mark older ones "expired". **The 10 minutes count from when the elder's phone (the app connected to the charm) received the hello**, using that phone's clock. Not from when the family member tapped the button, and not from when the server forwarded it.
 - Results are resent every 5 s (3 tries, 30 s pause) and included in every session snapshot until acknowledged. Up to 4 results are stored.
 
 ### 7.5 Sending a voice message (app → pendant)
@@ -530,6 +552,7 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 
 - **Display**: the pendant pushes the complete playlist after SESSION_HELLO and after **every** change (new message, played, deleted, moved, play mode). Collect INBOX_ITEM rows and, when PLAYLIST arrives, **replace** your list with them and store `PLAYLIST.object_id` as the current version. Never "patch" your list locally from your own commands; wait for the push.
 - **Reorder**: send MSG_MOVE(msg_id, position, current_version). On OK, a new push arrives. On STALE_LIST, a fresh push also arrives; refresh the UI and let the user try again (or reapply the intent automatically if it is still valid). For multi-step reorders, send one move at a time and use the latest version each time.
+- **Reorder while playing**: allowed, and playback is not interrupted. If item 1 is playing and you move another message to position 0, the playing message shifts to position 1 (still state "playing"). When it finishes it is deleted, so the moved message plays next. If the elder stops it with a short press instead, it stays at position 1 and the moved message still plays next.
 - **Delete**: MSG_DELETE(msg_id). Ask for confirmation in the UI, because the elder will never hear it.
 - **Space**: storage is allocated in 64 KiB blocks (about 2.05 s of audio) per message. `capacity_bytes` / 65536 = total blocks (22 on the current hardware). A message uses `ceil(size / 65536)` blocks. Show remaining capacity and refuse to start a message that cannot fit. The pendant would answer NO_SPACE anyway.
 - **History**: messages that disappear from the playlist after a PLAYBACK_FINISHED reason 0 were heard. Messages that disappear without one (for example played while the phone was away) should be shown as "played or removed".
@@ -546,7 +569,7 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 
 | Element | Behavior |
 |---|---|
-| Button 1 | Press: create a HELLO (stored, sent when connected). While the light **breathes yellow**: confirm the family hello instead. Holding does not repeat. |
+| Button 1 | Press: create a HELLO (stored, sent when connected). While the light **breathes yellow**: confirm the family hello instead. **While button 2 is held for recording: nothing** (it only starts the two-button reset timer). Holding does not repeat. |
 | Button 2 | Short press (< 0.6 s): play item 1, or stop if playing, or "ding" if there is nothing to play. Long press (≥ 0.6 s): record until release (red LED on); max 30 s; under 0.3 s is discarded. |
 | Pairing | Unpaired charm sleeps; any button press wakes it into a 2-minute pairing window (light blinks blue); no bond in time → sleeps again |
 | Button 1 timing | Acts on **release** (so a two-button hold can be recognized). A two-button hold cancels both buttons' normal functions. |
@@ -554,7 +577,7 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 | Status light, highest priority first | 1 error: red blinks ×3 · 2 recording: RGB off (red LED on) · 3 playing: white · 4 HELLO or clip delivered to the app: green 0.3 s · 5 nothing to play: no light, "ding" · 6 family hello waiting: yellow breathing · 7 playlist not empty: yellow blinking · 8 low battery: red breathing · 9 pairing window: blue blinking · 10 not connected: solid blue · 11 connected and idle: off |
 | Storage | 32 HELLOs; 1 clip (30 s); 8 messages / ~45 s; 4 family-hello results. Everything survives power loss. |
 | Recording vs. downlink | The pendant does not receive messages while recording or while a clip is pending (BUSY). |
-| Factory reset | Hold both buttons 8 s. Clears the bond, HELLOs, clip, messages, family hello and results; play mode returns to on; then the charm sleeps. The phone must "forget" the device and pair again. |
+| Factory reset | Hold both buttons 8 s (also during recording: the clip being recorded is discarded). Clears HELLOs, clip, messages, family hello and results; play mode returns to on; sends FACTORY_RESET if connected; clears the bond; then the charm sleeps. The phone must "forget" the device and pair again. |
 
 ---
 
@@ -708,4 +731,5 @@ If you started from an earlier internal draft, note what changed on 2026-11-16/1
 - Button 2: short press plays or stops, long press records. Button 1 also confirms family hellos.
 - 2026-11-21: pairing life cycle (unpaired sleep → 2-minute pairing on button wake → paired; both buttons 8 s = factory reset). The 5-second BOOT hold and owner replacement are gone. Button 1 now acts on release.
 - Added APP_HELLO_RESULT (0x8E) and ACK_HELLO_RESULT (0x22).
+- 2026-11-25: event FACTORY_RESET (0x90); scan-response manufacturer data with a paired flag; button 1 does nothing while recording, and the two-button reset during recording discards the clip; tx_id wraps from 65535 to 1; MSG_MOVE during playback keeps playing; the family-hello 10-minute limit counts from when the elder's phone received it.
 - Playlist model: SET_UNREAD (0x20) retired. Event 0x8D is now **PLAYLIST** (`object_id` = version). INBOX_ITEM carries state + position. Added MSG_MOVE (0x46) and status 16 STALE_LIST. Messages are deleted only after complete playback. The pendant pushes the playlist on every change.

@@ -118,6 +118,11 @@ static void battery_task(void *arg)
 
 esp_err_t battery_init(void)
 {
+#if !BOARD_BAT_ENABLED
+    /* 板级配置屏蔽了电压读取：不启动 ADC，状态保持“未知” */
+    ESP_LOGW(TAG, "battery reading disabled (BOARD_BAT_ENABLED = 0), level reported as unknown");
+    return ESP_OK;
+#endif
     const adc_oneshot_unit_init_cfg_t unit_config = {.unit_id = ADC_UNIT_1};
     esp_err_t ret = adc_oneshot_new_unit(&unit_config, &s_adc);
     if (ret != ESP_OK) return ret;

@@ -46,6 +46,8 @@ static i2s_chan_handle_t s_rx;
 static volatile bool s_overflow;
 static volatile bool s_recording;
 static volatile uint32_t s_elapsed_ms;
+static volatile bool s_busy;        /* 已提交开始命令、本次录音还没结束 */
+static volatile bool s_cancel;      /* 恢复出厂：作废正在录的片段 */
 
 static int16_t s_stereo[CHUNK_FRAMES * 2];
 static uint8_t s_pending[HOLD_BYTES + MONO_CHUNK_BYTES] __attribute__((aligned(4)));
@@ -115,6 +117,7 @@ static void record_clip(uint32_t clip_id)
     int64_t cutoff_us = 0;
     bool enabled = false;
 
+    if (s_cancel) goto done;
     esp_err_t ret = clip_store_begin(clip_id);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "clip_store_begin failed: %s", esp_err_to_name(ret));
@@ -153,6 +156,7 @@ static void record_clip(uint32_t clip_id)
     uint32_t pending = 0;
     result.reason = LL_STOP_LIMIT;
     for (;;) {
+        if (s_cancel) goto failed;
         if (result.reason != LL_STOP_RELEASED && poll_stop(&cutoff_us)) {
             int64_t us = cutoff_us - start_us;
             if (us < 0) us = 0;
@@ -201,6 +205,7 @@ static void record_clip(uint32_t clip_id)
         written += keep;
     }
 
+    if (s_cancel) goto failed;
     result.bytes = written;
     result.duration_ms = written / (LL_AUDIO_BYTES_PER_SEC / 1000);
     if (written < MIN_CLIP_BYTES) {
@@ -226,9 +231,16 @@ done:
     s_recording = false;
     s_elapsed_ms = 0;
     if (result.status != LL_OK) clip_store_abort();
+    if (s_cancel) {
+        /* 被恢复出厂作废：控制器在 recorder_cancel() 里等待，不再回调 */
+        ESP_LOGI(TAG, "clip %lu cancelled", (unsigned long)clip_id);
+        s_busy = false;
+        return;
+    }
     ESP_LOGI(TAG, "clip %lu finished: status %d, reason %d, %lu bytes",
              (unsigned long)clip_id, result.status, result.reason,
              (unsigned long)result.bytes);
+    s_busy = false;
     s_callback(&result);
 }
 
@@ -286,7 +298,24 @@ esp_err_t recorder_init(recorder_callback_t callback)
 esp_err_t recorder_start(uint32_t clip_id)
 {
     const command_t command = {.type = CMD_START, .clip_id = clip_id};
-    return xQueueSend(s_queue, &command, 0) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+    s_cancel = false;
+    s_busy = true;
+    if (xQueueSend(s_queue, &command, 0) != pdTRUE) {
+        s_busy = false;
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+bool recorder_cancel(uint32_t timeout_ms)
+{
+    if (!s_busy) return true;
+    s_cancel = true;
+    recorder_stop(esp_timer_get_time());    /* 唤醒还在丢弃稳定段的录音 */
+    for (uint32_t waited = 0; s_busy && waited < timeout_ms; waited += 10) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return !s_busy;
 }
 
 void recorder_stop(int64_t cutoff_us)

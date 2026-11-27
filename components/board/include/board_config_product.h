@@ -3,6 +3,10 @@
  * 只能经 board_config.h 引用。
  *
  * 新板到手后要核实的项目都标了【待实测】，清单见 Docs/换板指南.md。
+ *
+ * 模组：选型为 ESP32-S3-WROOM-1U-N8R8（2026-11-25），但 2026-11-27 正式 PCB 实测 Flash 只有 4MB，
+ * 实装型号待核对，sdkconfig.product 按 4MB 配置。选型规格：8MB Flash，8MB 八线 PSRAM（固件不使用），
+ * 外接天线（IPEX）。八线 PSRAM 占用 GPIO33～37，这些脚不能分配给板上功能。
  */
 #pragma once
 
@@ -17,7 +21,7 @@
 #define BOARD_HAS_LCD                   0       /* 没有屏幕：不编译演示界面 */
 #define BOARD_HAS_XL9555                0
 #define BOARD_AUDIO_ES8388              0       /* 独立的 I2S 麦克风 + MAX98357A 功放 */
-#define BOARD_DEBUG_CONSOLE             1       /* UART0（GPIO43/44）串口命令；量产前改 0 */
+#define BOARD_DEBUG_CONSOLE             1       /* Type-C（USB Serial/JTAG）调试命令；量产前改 0 */
 
 /* ---------------- 按键（低有效，内部上拉）----------------
  * 按键1=SW5/GPIO17、按键2=SW4/GPIO18 是规范的首版逻辑映射，
@@ -29,6 +33,9 @@
 /* ---------------- 深度睡眠唤醒（规范 7.2）----------------
  * 两个按键都在 RTC GPIO 上，用 EXT1 任一为低唤醒。BOOT（GPIO0）不是产品按键，不用于唤醒。 */
 #define BOARD_WAKE_PIN_MASK             ((1ULL << BOARD_PIN_BTN_HELLO) | (1ULL << BOARD_PIN_BTN_VOICE))
+/* 【临时】正式 PCB 联调期间屏蔽深度睡眠（2026-11-27）：未绑定时不睡眠、配对窗口到期自动重开，
+ * 恢复出厂后重启而不是睡眠。恢复规范 7.2 的行为时改回 1 */
+#define BOARD_DEEP_SLEEP_ENABLED        0
 #define BOARD_WAKE_HINT                 "press any key"         /* 只出现在日志里 */
 
 /* ---------------- 红色录音灯 LED3（经 R3）----------------
@@ -44,6 +51,9 @@
 #define BOARD_RGB_RMT_RESOLUTION_HZ     (10 * 1000 * 1000)
 
 /* ---------------- 电池电压采样（R4/R6 中点，100k/100k，100nF 对地）---------------- */
+/* 【临时】正式 PCB 联调期间屏蔽电压读取（2026-11-27）：电量一直报“未知”（STATUS 电压 0），
+ * 不会因电量拒绝录音和播放，也不亮低电量灯。恢复时改回 1 */
+#define BOARD_BAT_ENABLED               0
 #define BOARD_BAT_ADC_CHANNEL           0       /* ADC1_CH0 = GPIO1 */
 #define BOARD_BAT_DIVIDER_NUM           2       /* Vbat = Vadc * 2 */
 #define BOARD_BAT_DIVIDER_DEN           1

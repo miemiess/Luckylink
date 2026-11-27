@@ -209,10 +209,21 @@ static void start_advertising(void)
         return;
     }
 
+    /* 厂商数据：APP 扫描时不连接就能区分“已绑定”和“配对广播态”（恢复出厂后），
+     * 并用 device_id 前 8 字节认出自己以前绑定过的挂坠 */
+    uint8_t mfg[4 + LL_ADV_DEVICE_ID_LEN];
+    mfg[0] = LL_ADV_COMPANY_ID & 0xFF;
+    mfg[1] = LL_ADV_COMPANY_ID >> 8;
+    mfg[2] = LL_ADV_FORMAT;
+    mfg[3] = s_has_owner ? LL_ADV_FLAG_PAIRED : 0;
+    memcpy(&mfg[4], s_device_id, LL_ADV_DEVICE_ID_LEN);
+
     struct ble_hs_adv_fields response = {0};
     response.name = (const uint8_t *)s_name;
     response.name_len = (uint8_t)strlen(s_name);
     response.name_is_complete = 1;
+    response.mfg_data = mfg;
+    response.mfg_data_len = sizeof(mfg);
     rc = ble_gap_adv_rsp_set_fields(&response);
     if (rc != 0) {
         ESP_LOGE(TAG, "set scan response failed: %d", rc);

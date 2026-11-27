@@ -28,6 +28,7 @@ static void buttons_task(void *arg)
     int64_t voice_press_time = 0;
     bool combo = false;             /* 两个键同时按住，单独功能都已取消 */
     bool combo_fired = false;
+    bool combo_recording = false;   /* 组合键是在按键2已判定长按（录音）后才开始的 */
     int64_t combo_start = 0;
 
     for (;;) {
@@ -52,17 +53,19 @@ static void buttons_task(void *arg)
             if (mask == BOARD_BTN_HELLO) {
                 if (pressed) {
                     hello_armed = true;
-                    /* 按键2还没开始录音时同时按下：进入组合键 */
-                    if (voice_armed && !voice_long) {
+                    /* 按键2按住期间按下（含长按录音中）：进入组合键，按键1不发 HELLO */
+                    if (voice_armed) {
                         combo = true;
                         combo_fired = false;
+                        combo_recording = voice_long;
                         combo_start = change_time[i];
                     }
                 } else if (hello_armed) {
                     hello_armed = false;
                     if (combo) {
                         combo = false;          /* 组合键提前松开：什么都不做 */
-                        voice_armed = false;    /* 按键2之后松开也不触发功能 */
+                        /* 按键2之后松开也不触发功能；但录音中的按键2松开仍要结束录音 */
+                        if (!combo_recording) voice_armed = false;
                     } else {
                         s_callback(BUTTON_EVT_HELLO_PRESS, change_time[i]);
                     }
@@ -76,13 +79,18 @@ static void buttons_task(void *arg)
                     if (hello_armed) {
                         combo = true;
                         combo_fired = false;
+                        combo_recording = false;
                         combo_start = change_time[i];
                     }
                 } else if (voice_armed) {
                     voice_armed = false;
                     if (combo) {
                         combo = false;
-                        hello_armed = false;
+                        hello_armed = false;    /* 按键1之后松开也不发 HELLO */
+                        /* 录音中进入的组合键提前松开：录音照常结束、片段保留 */
+                        if (combo_recording && !combo_fired) {
+                            s_callback(BUTTON_EVT_VOICE_RELEASE, change_time[i]);
+                        }
                     } else {
                         s_callback(voice_long ? BUTTON_EVT_VOICE_RELEASE : BUTTON_EVT_VOICE_SHORT,
                                    change_time[i]);

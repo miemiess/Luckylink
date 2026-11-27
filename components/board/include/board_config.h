@@ -45,7 +45,7 @@
 #if !defined(BOARD_PIN_REC_LED) || !defined(BOARD_REC_LED_ON_LEVEL)
 #error "board_config_<board>.h: missing record LED macros"
 #endif
-#if !defined(BOARD_BAT_ADC_CHANNEL) || !defined(BOARD_BAT_DIVIDER_NUM) || \
+#if !defined(BOARD_BAT_ENABLED) || !defined(BOARD_BAT_ADC_CHANNEL) || !defined(BOARD_BAT_DIVIDER_NUM) || \
     !defined(BOARD_BAT_DIVIDER_DEN) || !defined(BOARD_BAT_OFFSET_MV) || \
     !defined(BOARD_BAT_SAMPLE_PERIOD_MS)
 #error "board_config_<board>.h: missing battery macros"
@@ -54,6 +54,6 @@
     !defined(BOARD_MIC_DECIMATION) || !defined(BOARD_SPK_VOLUME)
 #error "board_config_<board>.h: missing audio macros"
 #endif
-#if !defined(BOARD_WAKE_HINT)
+#if !defined(BOARD_WAKE_HINT) || !defined(BOARD_DEEP_SLEEP_ENABLED)
 #error "board_config_<board>.h: missing wake macros"
 #endif

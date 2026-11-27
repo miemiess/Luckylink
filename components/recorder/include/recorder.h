@@ -47,6 +47,10 @@ esp_err_t recorder_start(uint32_t clip_id);
 /* 停止录音。cutoff_us 为按键松开的时刻（esp_timer 时间） */
 void recorder_stop(int64_t cutoff_us);
 
+/* 作废正在进行的录音（恢复出厂用）：停止采集、不提交片段、不再回调 FINISHED，
+ * 阻塞到录音任务处理完毕。没有录音时立即返回 true；超时返回 false */
+bool recorder_cancel(uint32_t timeout_ms);
+
 /* 请求后台擦除槽（片段已交付或恢复出厂后调用） */
 void recorder_request_erase(void);
 

@@ -71,6 +71,11 @@ EVT_INBOX_ITEM = 0x8C
 EVT_PLAYLIST = 0x8D
 EVT_APP_HELLO_RESULT = 0x8E
 EVT_ERROR = 0x8F
+EVT_FACTORY_RESET = 0x90
+
+# 扫描响应厂商数据：公司 ID 0xFFFF、格式版本 1、标志（bit0 已绑定）、device_id 前 8 字节
+ADV_COMPANY_ID = 0xFFFF
+ADV_FLAG_PAIRED = 0x01
 MODULE_RX_TRANSFER = 7
 
 STATUS_NAMES = [
@@ -549,6 +554,9 @@ class Session:
                 self.store.update_message(obj, state="played")
         elif kind == EVT_ERROR:
             print(f"设备提示：{status_name(event['status'])}（模块 {arg0}，对象 {obj}）")
+        elif kind == EVT_FACTORY_RESET:
+            print("\n>>> 挂坠已恢复出厂：绑定和全部数据已清除，挂坠即将断开并睡眠。"
+                  "\n    请在电脑蓝牙设置里删除这台设备，按挂坠按键唤醒后重新配对。\n")
         else:
             print(f"  未知事件 0x{kind:02x}")
 
@@ -807,9 +815,15 @@ async def find_device(args):
     def match(device, adv):
         name = device.name or adv.local_name or ""
         if args.name:
-            return name == args.name
-        return SERVICE_UUID in [u.lower() for u in adv.service_uuids] or \
-            name.startswith("LuckyLink-")
+            found = name == args.name
+        else:
+            found = SERVICE_UUID in [u.lower() for u in adv.service_uuids] or \
+                name.startswith("LuckyLink-")
+        data = adv.manufacturer_data.get(ADV_COMPANY_ID)
+        if found and data and len(data) >= 2:
+            paired = "已绑定" if data[1] & ADV_FLAG_PAIRED else "未绑定（配对广播中）"
+            print(f"发现 {name}：{paired}，device_id 前缀 {bytes(data[2:10]).hex()}")
+        return found
 
     return await BleakScanner.find_device_by_filter(match, timeout=args.scan_timeout)
 

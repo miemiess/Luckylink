@@ -44,6 +44,7 @@
  * 而 ESP32-S3 只有 GPIO0~21 能把芯片从深度睡眠唤醒，所以开发板上**只有 BOOT 键（IO0）能唤醒**。 */
 #define BOARD_WAKE_GPIO                 0
 #define BOARD_WAKE_LEVEL                0
+#define BOARD_DEEP_SLEEP_ENABLED        1       /* 0 = 屏蔽深度睡眠（未绑定时一直开放配对） */
 #define BOARD_WAKE_HINT                 "Press BOOT to pair"    /* 睡眠时屏幕提示 */
 
 /* ---------------- 红色录音灯 ---------------- */
@@ -53,6 +54,7 @@
 /* ---------------- 电池电压采样 ----------------
  * 开发板没有电池：P3 跳线帽接 1-2 脚后，IO8 读到电位器 RV1 的电压，
  * 按产品的 1:2 分压关系换算成"电池电压"，转动 RV1 即可模拟不同电量。 */
+#define BOARD_BAT_ENABLED               1               /* 0 = 屏蔽电压读取，电量报“未知” */
 #define BOARD_BAT_ADC_CHANNEL           7               /* ADC1_CH7 = IO8 */
 #define BOARD_BAT_DIVIDER_NUM           2               /* Vbat = Vadc * NUM / DEN */
 #define BOARD_BAT_DIVIDER_DEN           1

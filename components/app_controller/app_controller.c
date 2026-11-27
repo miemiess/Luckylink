@@ -9,6 +9,7 @@
 #include "audio_transfer.h"
 #include "buttons.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "event_store.h"
 #include "freertos/FreeRTOS.h"
@@ -24,7 +25,9 @@
 
 #define EVENT_QUEUE_LEN         16
 #define OUTBOX_LEN              48      /* 待发 EVENT 帧：握手时最多 结果+状态+32 条问候+元数据+模式 */
-#define TX_CACHE_LEN            32      /* 最近处理过的 tx_id，用于重复请求的幂等应答 */
+/* 最近处理过的 tx_id，用于重复请求的幂等应答。APP 的 tx_id 到 65535 后回绕到 1，
+ * 同一个值要再过 65535 条命令才重现，早已被挤出这 32 条缓存，不会误判为重复请求 */
+#define TX_CACHE_LEN            32
 #define TICK_MS                 10
 
 #define HELLO_RETRY_US          (5 * 1000 * 1000)
@@ -908,6 +911,9 @@ static void handle_control(const uint8_t *frame)
             break;
 
         case LL_OP_MSG_MOVE:
+            /* 播放中也允许调序，当前播放不受影响（播放器按 msg_id 读数据）。
+             * 别的留言移到 0 时正在播放的那条顺延到 1：播完按 ID 删除后被移的成为第 1 条；
+             * 中途被停止则留在位置 1，下次短按同样先播被移的那条 */
             result.status = inbox_store_move(control.object_id, control.arg0, control.arg1);
             if (result.status == LL_OK) {
                 set_message("Message #%lu moved to %lu", (unsigned long)control.object_id,
@@ -1286,17 +1292,42 @@ static void debug_list_inbox(void)
 
 /* ---------------- 其他 ---------------- */
 
+/* 恢复出厂前告诉已连接的 APP（规范 7.2）：丢掉其余待发事件，只发 FACTORY_RESET，
+ * 等它真正发出后再删除绑定、断开。未连接时 APP 在下次扫描时从广播里的“未绑定”标志得知 */
+static void notify_factory_reset(void)
+{
+    ble_link_state_t link;
+    ble_service_get_state(&link);
+    if (!link.authorized || !link.event_subscribed) return;
+    s_outbox_head = 0;
+    s_outbox_count = 0;
+    ll_event_t event = {.type = LL_EVT_FACTORY_RESET, .status = LL_OK};
+    outbox_push(&event);
+    for (int i = 0; i < 50 && s_outbox_count > 0; ++i) {
+        outbox_pump();
+        if (s_outbox_count > 0) vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (s_outbox_count == 0) {
+        vTaskDelay(pdMS_TO_TICKS(300));     /* 留几个连接间隔让通知发到空中再断开 */
+        ESP_LOGI(TAG, "factory reset reported to APP");
+    } else {
+        ESP_LOGW(TAG, "factory reset event not sent");
+    }
+}
+
 static void do_factory_reset(void)
 {
+    /* 录音中也执行：正在录的片段直接作废，不上传 */
     if (s_state == LL_STATE_RECORDING || s_state == LL_STATE_FINALIZING) {
-        set_message("Reset refused: recording");
-        return;
+        if (!recorder_cancel(2000)) ESP_LOGW(TAG, "recorder did not stop in time");
+        indicators_set_recording(false);
+        s_record_started = false;
+        ESP_LOGI(TAG, "clip #%lu being recorded discarded", (unsigned long)s_record_clip);
     }
     stop_playback_with_reason(LL_PLAY_END_DELETED);
     s_voice_interrupted = false;
     stop_receiving();
     audio_transfer_stop();
-    ble_service_unbind();
     event_store_clear();
     clip_store_reset();
     inbox_store_reset();
@@ -1307,13 +1338,22 @@ static void do_factory_reset(void)
     s_family_result_count = 0;
     family_save();
     family_update_light();
+    notify_factory_reset();     /* 数据已清空，趁连接还在告诉 APP */
+    ble_service_unbind();
     reset_session();
     set_state(LL_STATE_IDLE);
     set_message("Factory reset done");
     /* 恢复出厂后回到未绑定睡眠态，等按键唤醒后重新配对（规范 7.2） */
     indicators_notify_fault();
     vTaskDelay(pdMS_TO_TICKS(700));     /* 让红色闪烁和日志可见 */
+#if BOARD_DEEP_SLEEP_ENABLED
     board_enter_deep_sleep("FACTORY RESET");
+#else
+    /* 屏蔽了睡眠：重启，重启后未绑定，直接开放配对 */
+    ESP_LOGW(TAG, "deep sleep disabled: restarting instead of sleeping");
+    vTaskDelay(pdMS_TO_TICKS(100));
+    esp_restart();
+#endif
 }
 
 /* 未绑定且配对窗口已结束：回到未绑定睡眠态 */
@@ -1322,8 +1362,14 @@ static void pairing_timeout_service(void)
     ble_link_state_t link;
     ble_service_get_state(&link);
     if (link.has_owner || link.pairing_remaining_s > 0) return;
+#if BOARD_DEEP_SLEEP_ENABLED
     ESP_LOGI(TAG, "pairing window over without a bond, going to sleep");
     board_enter_deep_sleep("NOT PAIRED");
+#else
+    /* 屏蔽了睡眠：配对窗口到期就重开，一直等配对 */
+    ESP_LOGI(TAG, "pairing window over, reopened (deep sleep disabled)");
+    ble_service_open_pairing_window(BOARD_PAIRING_WINDOW_S);
+#endif
 }
 
 static void update_snapshot(void)
@@ -1494,8 +1540,12 @@ esp_err_t app_controller_start(void)
      * 上电、复位等其他启动方式直接回到睡眠 */
     const bool bound = ble_service_is_bound();
     if (!bound && !board_woken_by_button()) {
+#if BOARD_DEEP_SLEEP_ENABLED
         ESP_LOGI(TAG, "not paired, sleeping until a key is pressed");
         board_enter_deep_sleep("NOT PAIRED");
+#else
+        ESP_LOGW(TAG, "not paired; deep sleep disabled, opening pairing now");
+#endif
     }
 
     esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs);
