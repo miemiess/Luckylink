@@ -30,7 +30,7 @@
 | USB | Type-C 原生 USB（GPIO19/20）：供电、烧录、日志、调试命令 |
 | Flash | 按 4 MB 配置（正式 PCB 实测 4 MB），不使用 PSRAM |
 
-引脚和电气参数只在 [board_config_product.h](components/board/include/board_config_product.h) 里定义。
+引脚和电气参数只在 [bsp_board_config.h](components/bsp_board/include/bsp_board_config.h) 里定义。
 
 **暂不启用的功能**（以后再开发）：电压读取和深度睡眠已屏蔽（`BOARD_BAT_ENABLED = 0`、
 `BOARD_DEEP_SLEEP_ENABLED = 0`）。电量一直报“未知”；未绑定时挂坠不睡眠，一直开放配对；恢复出厂后重启。
@@ -126,29 +126,52 @@ python tools/luckylink_app.py
 | `rainbow [毫秒]` / `rainbow off` | RGB 灯彩虹色循环 / 停止（与 APP 的 RGB_TEST 命令相同） |
 | `reset` | 直接恢复出厂：清空问候、录音、留言和绑定 |
 
-## 目录
+## 工程结构
+
+分两层：`components/` 只放 **BSP**（底层驱动 + 通用功能函数，与业务无关，可单独拷到别的工程复用）；
+`main/` 是**业务层**。业务代码只经 `bsp_board.h` 访问硬件，不直接调用 ESP-IDF 外设驱动。
 
 ```text
-main/                 入口、调试命令
-components/
-  board/              引脚定义、按键/录音灯/RGB 灯/深度睡眠的板级实现
-  audio_hw/           ICS-43434 麦克风（I2S0 RX）+ MAX98357A 功放（I2S1 TX）
-  buttons/            去抖，按键2短按/长按判定，两键组合
-  app_controller/     唯一的业务状态拥有者
-  ble_service/        GAP、GATT、配对绑定和授权
-  protocol/           协议 v2 的纯编解码、CRC32、报文样例自检
-  event_store/        HELLO 事件的持久化队列
-  recorder/           I2S 采集，录音生命周期
-  clip_store/         录音片段存储、索引、CRC、提交和回收
-  audio_transfer/     上行分包、窗口、ACK、超时重传
-  inbox_store/        下行留言收件箱 = 播放列表：顺序、版本号、块分配、CRC、播完删除
-  rx_transfer/        下行分包接收、RX_ACK、续传
-  player/             留言播放
-  indicators/         录音灯和 RGB 灯效果
-  battery/            ADC 采样、滤波、分级
-tools/luckylink_app.py  电脑端演示程序
-Docs/                 开发规范、APP 接口指南、原理图说明、产品板指南
+components/                 BSP：每个模块一个组件，驱动的引脚由调用者传入，模块本身不含引脚
+  bsp_common/               时间（bsp_time）、CRC32（bsp_crc32）、常用宏（bsp_util）
+  bsp_key/                  GPIO 按键读取 + 通用去抖器
+  bsp_led/                  GPIO 指示灯
+  bsp_ws2812/               WS2812 RGB 灯（RMT）+ 颜色函数（色环、呼吸、闪烁）
+  bsp_audio/                I2S 麦克风、I2S 功放 + PCM 处理（声道、抽取、增益、音量）
+  bsp_battery/              ADC 电池电压（校准、截尾平均、分压换算）
+  bsp_power/                深度睡眠 / 唤醒、重启、Flash 容量
+  bsp_storage/              NVS 封装（bsp_nvs）、数据分区查找与擦除（bsp_partition）
+  bsp_console/              USB Serial/JTAG 按行读取
+  bsp_board/                产品 PCB 的引脚表 bsp_board_config.h，把上面的驱动装配到这块板上
+main/                       业务层
+  main.c                    启动顺序
+  app_config.h              固件版本、FreeRTOS 任务表、交互参数（长按时长、配对窗口、分区名等）
+  protocol/                 协议 v2 的纯编解码、报文样例自检
+  storage/                  event_store（HELLO 队列）、clip_store（录音片段）、inbox_store（收件箱 = 播放列表）
+  service/                  各自带任务的业务服务：buttons（手势识别）、indicators（灯效）、battery（电量分级）、
+                            recorder（录音）、player（播放）、ble_service（GAP/GATT/绑定）
+  transfer/                 audio_transfer（上行分包、窗口、重传）、rx_transfer（下行接收、RX_ACK、续传）
+  controller/               业务控制器（唯一的业务状态拥有者），按职责拆分，见 app_priv.h
+  console/                  串口调试命令
+tools/luckylink_app.py      电脑端演示程序
+Docs/                       开发规范、APP 接口指南、原理图说明、产品板指南
 ```
+
+### FreeRTOS 任务
+
+全部任务的优先级和栈大小集中在 [app_config.h](main/app_config.h)。模块之间只通过队列和“回调入队”通信，
+业务状态只由控制器任务修改；回调运行在调用方任务里，只做复制和入队。
+
+| 任务 | 优先级 | 职责 |
+|---|---|---|
+| `app_ctrl` | 8 | 业务控制器：事件队列分发 + 每 10 ms 的服务轮询（下行接收、HELLO 重发、发件箱、上传） |
+| `recorder` | 7（擦除时降为 1） | I2S 采集写录音槽；后台擦除录音槽 |
+| `player` | 7 | 从收件箱读 PCM 写 I2S |
+| `buttons` | 6 | 10 ms 定周期扫描、去抖、短按/长按/组合键识别 |
+| `indicators` | 3 | 50 ms 定周期刷新录音灯和 RGB 灯效 |
+| `battery` | 2 | 30 s 采样一次电池电压并分级 |
+| `console` | 2 | 串口调试命令（`BOARD_DEBUG_CONSOLE = 1` 时） |
+| NimBLE host | sdkconfig | BLE 协议栈；GATT 回调只校验和入队 |
 
 ## 与规范的差异和本工程的设计决定
 

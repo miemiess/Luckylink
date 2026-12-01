@@ -138,7 +138,7 @@ U1 符号的 41 个引脚排列与 ESP32-S3-WROOM-1 / WROOM-1U 系列模组一�
 
 | 功能 | 当前产品固件 |
 | --- | --- |
-| 板级参数 | 业务代码通过 `board_config.h` 读取板级配置。GPIO、电气参数集中在 `board_config_product.h` |
+| 板级参数 | GPIO、电气参数集中在 `bsp_board_config.h`，业务代码经 `bsp_board.h` 读取 |
 | 录音 | `I2S0 RX`，MCU 主机，Philips I²S，默认 16 kHz。立体声帧使用 32 位时隙，驱动配置读取 16 位数据，录音使用左声道。默认丢弃启动后 100 ms，数字增益 4 倍 |
 | 播放 | `I2S1 TX`，MCU 主机，Philips I²S，16 kHz、16 位。左右声道填同一份单声道样本，默认软件音量 60%。空闲时停止 TX |
 | 深睡唤醒 | `GPIO17/18` 通过 EXT1 任一低电平唤醒，代码保留 `RTC_PERIPH` 供电 |
@@ -146,7 +146,7 @@ U1 符号的 41 个引脚排列与 ESP32-S3-WROOM-1 / WROOM-1U 系列模组一�
 | RGB | `GPIO47`，RMT 驱动，默认 GRB 顺序，最大亮度 `20/255` |
 | 存储与串口 | `sdkconfig.defaults` 按 4 MB Flash 配置（正式 PCB 实测 4 MB），禁用 PSRAM。主控制台为 USB Serial/JTAG（Type-C），日志和调试命令都走它，UART0 不使用 |
 
-相关文件为 [产品板配置](../components/board/include/board_config_product.h)、[产品板驱动](../components/board/board_product.c)、[独立 I²S 音频驱动](../components/audio_hw/audio_hw_discrete.c)、[构建配置](../sdkconfig.defaults)、[调试命令](../main/debug_console.c) 和 [产品板指南](产品板指南.md)。
+相关文件为 [产品板配置](../components/bsp_board/include/bsp_board_config.h)、[板级装配](../components/bsp_board/bsp_board.c)、[I²S 音频驱动](../components/bsp_audio/)、[构建配置](../sdkconfig.defaults)、[调试命令](../main/console/debug_console.c) 和 [产品板指南](产品板指南.md)。
 
 ## 设计评估（非图面内容）
 

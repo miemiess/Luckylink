@@ -1,4 +1,25 @@
-idf_component_register(SRCS "main.c" "debug_console.c"
-                       INCLUDE_DIRS "."
-                       PRIV_REQUIRES app_controller board buttons indicators nvs_flash spi_flash
-                                     esp_driver_usb_serial_jtag)
+# 业务层（应用）：协议、存储、业务任务、传输、控制器、调试控制台。
+# 硬件只经 bsp_board 访问（components/ 下的 BSP 组件）
+idf_component_register(
+    SRCS "main.c"
+         "protocol/ll_protocol.c"
+         "storage/clip_store.c"
+         "storage/event_store.c"
+         "storage/inbox_store.c"
+         "service/battery.c"
+         "service/ble_service.c"
+         "service/buttons.c"
+         "service/indicators.c"
+         "service/player.c"
+         "service/recorder.c"
+         "transfer/audio_transfer.c"
+         "transfer/rx_transfer.c"
+         "controller/app_command.c"
+         "controller/app_controller.c"
+         "controller/app_debug.c"
+         "controller/app_family.c"
+         "controller/app_media.c"
+         "controller/app_session.c"
+         "console/debug_console.c"
+    INCLUDE_DIRS "." "protocol" "storage" "service" "transfer" "controller" "console"
+    PRIV_REQUIRES bsp_board bt)

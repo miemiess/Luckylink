@@ -73,7 +73,7 @@ LuckyLink是面向日常家庭联系的便携挂坠。老人操作挂坠，附�
 
 ## 3. 硬件与GPIO唯一映射
 
-以下为GPIO编号，不是ESP模组的焊盘序号。所有代码只能从`board_config.h`引用（它引用`board_config_product.h`），不得在业务模块重复硬编码。编译烧录和新板实测见`Docs/产品板指南.md`。
+以下为GPIO编号，不是ESP模组的焊盘序号。所有代码只能经`bsp_board.h`引用（它引用`bsp_board_config.h`），不得在业务模块重复硬编码。编译烧录和新板实测见`Docs/产品板指南.md`。
 
 | 功能 | 位号/端口 | GPIO | 电气/软件约定 |
 |---|---|---:|---|
@@ -117,23 +117,19 @@ LuckyLink/
     CMakeLists.txt
     sdkconfig.defaults
     partitions.csv
-    main/app_main.c
-    components/
-      board/include/board_config.h
-      buttons/           # 去抖，产生PRESS/RELEASE，按键2短按/长按判定
-      app_controller/    # 唯一业务状态拥有者，含短按播放判定
-      ble_service/       # GAP、GATT、加密、订阅和连接
+    components/          # BSP：只放底层驱动和通用函数，每个模块一个组件，可复用
+      bsp_common/        # 时间、CRC32、常用宏
+      bsp_key/ bsp_led/ bsp_ws2812/ bsp_audio/ bsp_battery/ bsp_power/ bsp_storage/ bsp_console/
+      bsp_board/         # 本板引脚表 bsp_board_config.h + 驱动装配
+    main/                # 业务层
+      main.c             # 启动顺序
+      app_config.h       # 固件版本、FreeRTOS 任务表、交互参数
       protocol/          # 纯编解码、长度校验，禁止直接操作硬件
-      event_store/       # 上行：HELLO事件持久化与幂等标识
-      recorder/          # 上行：I2S RX DMA、PCM转换、录音生命周期
-      clip_store/        # 上行：录音文件、索引、CRC、提交和清理
-      audio_transfer/    # 上行：分包、窗口、ACK、重试、恢复
-      inbox_store/       # 下行：留言存储 = 播放列表：顺序、版本号、CRC、删除
-      rx_transfer/       # 下行：留言分包接收、RX_ACK、续传
-      player/            # 下行：I2S TX播放，与recorder互斥
-      indicators/        # LED3 + WS2812唯一写入者
-      battery/           # 校准ADC、滤波、分级
-      power_manager/     # 安全的空闲策略
+      storage/           # event_store（HELLO）、clip_store（录音片段）、inbox_store（留言 = 播放列表）
+      service/           # 带任务的业务服务：buttons、indicators、battery、recorder、player、ble_service
+      transfer/          # audio_transfer（上行分包、窗口、重试）、rx_transfer（下行接收、RX_ACK、续传）
+      controller/        # 唯一业务状态拥有者，含短按播放判定
+      console/           # 串口调试命令
     tests/
   mobile/
     ble_transport/       # 系统BLE API适配
