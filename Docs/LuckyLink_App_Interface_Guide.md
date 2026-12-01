@@ -402,6 +402,15 @@ Fields not listed are 0. "Result" is the `COMMAND_RESULT.status`. Byte examples 
 
 **0x20**: retired (was SET_UNREAD). Returns UNSUPPORTED. Do not use.
 
+#### Diagnostics
+
+**0x50 RGB_TEST**: make the central RGB light cycle through rainbow colors, for testing the LED and its color order.
+- `object_id` = 0, `arg0` = 1 start / 0 stop, `arg1` = milliseconds per full color cycle (0 = default 3000; otherwise 500–60000), `arg2` = 0.
+- Result: OK; BAD_ARGUMENT for any other values. No events follow.
+- While on, the rainbow overrides every other RGB light effect (section 8); the red recording LED still works. It keeps running until you send stop, the pendant restarts or is factory reset. It is not saved and does not stop when you disconnect, so send stop when your test ends.
+- Example (tx_id 10, start, 3000 ms): `02 50 0a 00 00 00 00 00 01 00 00 00 b8 0b 00 00 00 00 00 00`
+- Example (tx_id 11, stop): `02 50 0b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00`
+
 ### 6.2 Events (EVENT, pendant → app)
 
 | Type | Name | object_id | arg0 | arg1 | When / what the app must do |
@@ -664,6 +673,8 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | ACK_HELLO_RESULT, tx 8, id 5 | `02 22 08 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | APP_HELLO_RESULT, seq 9, id 5, confirmed, 120 s | `02 8e 00 00 09 00 00 00 05 00 00 00 00 00 00 00 78 00 00 00` |
 | MSG_MOVE, tx 9, msg 3 → position 0, version 12 | `02 46 09 00 03 00 00 00 00 00 00 00 0c 00 00 00 00 00 00 00` |
+| RGB_TEST, tx 10, start, 3000 ms per cycle | `02 50 0a 00 00 00 00 00 01 00 00 00 b8 0b 00 00 00 00 00 00` |
+| RGB_TEST, tx 11, stop | `02 50 0b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | CRC-32 of ASCII "123456789" | `0xCBF43926` |
 
 ### 11.2 Testing with the pendant
@@ -731,5 +742,6 @@ If you started from an earlier internal draft, note what changed on 2026-11-16/1
 - Button 2: short press plays or stops, long press records. Button 1 also confirms family hellos.
 - 2026-11-21: pairing life cycle (unpaired sleep → 2-minute pairing on button wake → paired; both buttons 8 s = factory reset). The 5-second BOOT hold and owner replacement are gone. Button 1 now acts on release.
 - Added APP_HELLO_RESULT (0x8E) and ACK_HELLO_RESULT (0x22).
+- 2026-11-27: diagnostic command RGB_TEST (0x50), rainbow cycling of the RGB light for testing.
 - 2026-11-25: event FACTORY_RESET (0x90); scan-response manufacturer data with a paired flag; button 1 does nothing while recording, and the two-button reset during recording discards the clip; tx_id wraps from 65535 to 1; MSG_MOVE during playback keeps playing; the family-hello 10-minute limit counts from when the elder's phone received it.
 - Playlist model: SET_UNREAD (0x20) retired. Event 0x8D is now **PLAYLIST** (`object_id` = version). INBOX_ITEM carries state + position. Added MSG_MOVE (0x46) and status 16 STALE_LIST. Messages are deleted only after complete playback. The pendant pushes the playlist on every change.

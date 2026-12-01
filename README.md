@@ -32,7 +32,7 @@
 
 引脚和电气参数只在 [board_config_product.h](components/board/include/board_config_product.h) 里定义。
 
-**当前临时设置**（正式 PCB 联调期间）：电压读取和深度睡眠已屏蔽（`BOARD_BAT_ENABLED = 0`、
+**暂不启用的功能**（以后再开发）：电压读取和深度睡眠已屏蔽（`BOARD_BAT_ENABLED = 0`、
 `BOARD_DEEP_SLEEP_ENABLED = 0`）。电量一直报“未知”；未绑定时挂坠不睡眠，一直开放配对；恢复出厂后重启。
 恢复规范行为时把这两个宏改回 1，详见 [产品板指南](Docs/产品板指南.md) 第 2 节。
 
@@ -78,6 +78,7 @@ python tools/luckylink_app.py
 | `--send-tone 3000` | 下发一段 3 秒测试音留言（可重复） |
 | `--send-list send/messages.json` | 按清单依次下发 [send/](send/) 里的测试音频（由 `tools/make_test_audio.py` 生成） |
 | `--play-mode on/off` | 设置挂坠按键2短按播放开关 |
+| `--rainbow on/off/毫秒` | RGB 灯彩虹色循环测试（RGB_TEST 0x50）：`on` 一圈 3 秒，或给一圈的毫秒数 500..60000，`off` 停止 |
 | `--move ID 位置` | 把留言移到播放列表第几位（从 1 开始，带列表版本号，可重复） |
 | `--delete ID` / `--clear-list` | 删除某条留言 / 清空播放列表 |
 | `--unpair` | 删除电脑上保存的配对信息（设备恢复出厂后需要） |
@@ -122,6 +123,7 @@ python tools/luckylink_app.py
 | `fh 300` | 待确认的家人问候计时快进 300 秒（`fh 43200` 直接触发 12 小时超时） |
 | `factory` | 模拟两键同时按住 8 秒（恢复出厂） |
 | `status` | 打印当前状态 |
+| `rainbow [毫秒]` / `rainbow off` | RGB 灯彩虹色循环 / 停止（与 APP 的 RGB_TEST 命令相同） |
 | `reset` | 直接恢复出厂：清空问候、录音、留言和绑定 |
 
 ## 目录

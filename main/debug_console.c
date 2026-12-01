@@ -9,6 +9,7 @@
 #include "buttons.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
+#include "indicators.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
@@ -73,6 +74,12 @@ static void run_command(char *line)
         buttons_inject(BOARD_BTN_HELLO | BOARD_BTN_VOICE, false);
     } else if (strcmp(line, "status") == 0) {
         print_status();
+    } else if (strcmp(line, "rainbow off") == 0) {
+        indicators_set_rainbow(false, 0);
+    } else if (strncmp(line, "rainbow", 7) == 0) {
+        /* rainbow [一圈毫秒数]：RGB 灯彩虹色循环，与 APP 的 RGB_TEST 命令相同 */
+        const long ms = line[7] == ' ' ? strtol(line + 8, NULL, 10) : 0;
+        indicators_set_rainbow(true, ms > 0 ? (uint32_t)ms : 0);
     } else if (strcmp(line, "reset") == 0) {
         app_controller_factory_reset();
     } else if (line[0] != '\0') {

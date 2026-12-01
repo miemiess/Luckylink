@@ -26,6 +26,8 @@ static volatile bool s_low_battery;
 static volatile bool s_connected;
 static volatile bool s_pairing;
 static volatile bool s_family_hello;
+static volatile bool s_rainbow;
+static volatile uint32_t s_rainbow_period_ms = INDICATORS_RAINBOW_DEFAULT_MS;
 
 /* 一次性效果：记录开始时刻（32 位毫秒，读写是原子的）和是否仍在进行 */
 typedef struct {
@@ -69,6 +71,20 @@ static uint8_t breath_level(uint32_t now)
     return (uint8_t)(level / BREATH_STEP * BREATH_STEP);
 }
 
+/* 色环：hue 0..1535（每段 256 级，红→黄→绿→青→蓝→品红→红），饱和度和亮度都取最大 */
+static void hue_to_rgb(uint32_t hue, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    const uint8_t f = (uint8_t)(hue & 0xFF);
+    switch ((hue >> 8) % 6) {
+    case 0: *r = 255; *g = f; *b = 0; break;
+    case 1: *r = 255 - f; *g = 255; *b = 0; break;
+    case 2: *r = 0; *g = 255; *b = f; break;
+    case 3: *r = 0; *g = 255 - f; *b = 255; break;
+    case 4: *r = f; *g = 0; *b = 255; break;
+    default: *r = 255; *g = 0; *b = 255 - f; break;
+    }
+}
+
 static void indicators_task(void *arg)
 {
     for (;;) {
@@ -77,7 +93,10 @@ static void indicators_task(void *arg)
 
         const int fault_age = effect_age(&s_fault, now, 2 * FAULT_BLINK_MS * FAULT_BLINK_COUNT);
         const bool success = effect_age(&s_success, now, SUCCESS_MS) >= 0;
-        if (fault_age >= 0) {
+        if (s_rainbow) {
+            const uint32_t period = s_rainbow_period_ms;
+            hue_to_rgb((uint64_t)(now % period) * 1536 / period, &r, &g, &b);
+        } else if (fault_age >= 0) {
             if ((fault_age / FAULT_BLINK_MS) % 2 == 0) r = 255;
         } else if (s_recording) {
             /* 录音由红色小灯表示，RGB 熄灭 */
@@ -169,4 +188,18 @@ void indicators_stop_family_hello(void)
 bool indicators_family_hello_active(void)
 {
     return s_family_hello;
+}
+
+void indicators_set_rainbow(bool on, uint32_t period_ms)
+{
+    if (period_ms == 0) period_ms = INDICATORS_RAINBOW_DEFAULT_MS;
+    if (period_ms < INDICATORS_RAINBOW_MIN_MS) period_ms = INDICATORS_RAINBOW_MIN_MS;
+    if (period_ms > INDICATORS_RAINBOW_MAX_MS) period_ms = INDICATORS_RAINBOW_MAX_MS;
+    s_rainbow_period_ms = period_ms;
+    s_rainbow = on;
+}
+
+bool indicators_rainbow_active(void)
+{
+    return s_rainbow;
 }

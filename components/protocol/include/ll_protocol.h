@@ -48,6 +48,8 @@ typedef enum {
     LL_OP_MSG_DELETE    = 0x44,
     LL_OP_SET_PLAY_MODE = 0x45,
     LL_OP_MSG_MOVE      = 0x46,
+    /* 诊断 */
+    LL_OP_RGB_TEST      = 0x50,     /* arg0 = 1 彩虹 / 0 停止；arg1 = 一圈毫秒数，0 为默认 */
 } ll_opcode_t;
 
 /* EVENT 类型（设备 -> APP） */

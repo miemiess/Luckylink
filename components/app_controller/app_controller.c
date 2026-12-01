@@ -947,6 +947,19 @@ static void handle_control(const uint8_t *frame)
             }
             break;
 
+        /* ---- 诊断 ---- */
+        case LL_OP_RGB_TEST:
+            /* RGB 灯彩虹色循环，用于测试灯珠和颜色顺序；不影响业务状态，不保存 */
+            if (control.object_id != 0 || control.arg0 > 1 || control.arg2 != 0 ||
+                (control.arg1 != 0 && (control.arg1 < INDICATORS_RAINBOW_MIN_MS ||
+                                       control.arg1 > INDICATORS_RAINBOW_MAX_MS))) {
+                result.status = LL_BAD_ARGUMENT;
+            } else {
+                indicators_set_rainbow(control.arg0 == 1, control.arg1);
+                set_message("RGB test %s", control.arg0 ? "rainbow ON" : "OFF");
+            }
+            break;
+
         default:
             result.status = LL_UNSUPPORTED;
             break;
@@ -1336,6 +1349,7 @@ static void do_factory_reset(void)
     save_play_enabled();
     s_family = (family_hello_t){0};
     s_family_result_count = 0;
+    indicators_set_rainbow(false, 0);
     family_save();
     family_update_light();
     notify_factory_reset();     /* 数据已清空，趁连接还在告诉 APP */

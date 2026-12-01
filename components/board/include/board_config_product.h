@@ -30,8 +30,8 @@
 /* ---------------- 深度睡眠唤醒（规范 7.2）----------------
  * 两个按键都在 RTC GPIO 上，用 EXT1 任一为低唤醒。BOOT（GPIO0）不是产品按键，不用于唤醒。 */
 #define BOARD_WAKE_PIN_MASK             ((1ULL << BOARD_PIN_BTN_HELLO) | (1ULL << BOARD_PIN_BTN_VOICE))
-/* 【临时】正式 PCB 联调期间屏蔽深度睡眠（2026-11-27）：未绑定时不睡眠、配对窗口到期自动重开，
- * 恢复出厂后重启而不是睡眠。恢复规范 7.2 的行为时改回 1 */
+/* 深度睡眠暂不启用（以后再开发，2026-11-27）：未绑定时不睡眠、配对窗口到期自动重开，
+ * 恢复出厂后重启而不是睡眠。实现规范 7.2 的睡眠行为时改回 1 */
 #define BOARD_DEEP_SLEEP_ENABLED        0
 #define BOARD_WAKE_HINT                 "press any key"         /* 只出现在日志里 */
 
@@ -48,8 +48,8 @@
 #define BOARD_RGB_RMT_RESOLUTION_HZ     (10 * 1000 * 1000)
 
 /* ---------------- 电池电压采样（R4/R6 中点，100k/100k，100nF 对地）---------------- */
-/* 【临时】正式 PCB 联调期间屏蔽电压读取（2026-11-27）：电量一直报“未知”（STATUS 电压 0），
- * 不会因电量拒绝录音和播放，也不亮低电量灯。恢复时改回 1 */
+/* 电压读取暂不启用（以后再开发，2026-11-27）：电量一直报“未知”（STATUS 电压 0），
+ * 不会因电量拒绝录音和播放，也不亮低电量灯。启用时改回 1 */
 #define BOARD_BAT_ENABLED               0
 #define BOARD_BAT_ADC_CHANNEL           0       /* ADC1_CH0 = GPIO1 */
 #define BOARD_BAT_DIVIDER_NUM           2       /* Vbat = Vadc * 2 */

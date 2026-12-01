@@ -54,6 +54,7 @@ OP_MSG_LIST = 0x43
 OP_MSG_DELETE = 0x44
 OP_SET_PLAY_MODE = 0x45
 OP_MSG_MOVE = 0x46
+OP_RGB_TEST = 0x50
 
 EVT_COMMAND_RESULT = 0x80
 EVT_STATUS = 0x81
@@ -453,6 +454,11 @@ class Session:
         print(f"设备收件箱容量 {inbox.get('capacity_bytes', 0) / 32000:.0f} 秒，"
               f"最多 {inbox.get('max_msgs', 0)} 条")
 
+        if self.args.rainbow:
+            on = self.args.rainbow != "off"
+            period = 0 if self.args.rainbow in ("on", "off") else int(self.args.rainbow)
+            result = await self.request(OP_RGB_TEST, arg0=1 if on else 0, arg1=period)
+            print(f"RGB 彩虹测试 {self.args.rainbow}：{status_name(result['status'])}")
         if self.args.play_mode:
             result = await self.request(OP_SET_PLAY_MODE, arg0=1 if self.args.play_mode == "on" else 0)
             print(f"设置短按播放 {self.args.play_mode}：{status_name(result['status'])}")
@@ -887,6 +893,8 @@ def main() -> int:
                         help="按清单发送多条留言，例如 send/messages.json")
     parser.add_argument("--send-tone", action="append", type=int, metavar="MS",
                         help="下发一段 MS 毫秒的测试音留言，可重复")
+    parser.add_argument("--rainbow", metavar="on|off|毫秒",
+                        help="RGB 灯彩虹色循环测试：on 开（一圈 3 秒）、off 关，或给一圈的毫秒数 500..60000")
     parser.add_argument("--play-mode", choices=["on", "off"],
                         help="设置挂坠按键2短按播放开关")
     parser.add_argument("--clear-list", action="store_true",
@@ -896,6 +904,9 @@ def main() -> int:
     parser.add_argument("--move", action="append", type=int, nargs=2, metavar=("ID", "POS"),
                         help="把留言 ID 移到播放列表第 POS 位（从 1 开始），可重复")
     args = parser.parse_args()
+    if args.rainbow and args.rainbow not in ("on", "off") and not (
+            args.rainbow.isdigit() and 500 <= int(args.rainbow) <= 60000):
+        parser.error("--rainbow 只能是 on、off 或 500..60000 的毫秒数")
 
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
