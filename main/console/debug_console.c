@@ -92,14 +92,14 @@ static int cmd_status(int argc, char **argv)
     ESP_LOGI(TAG,
              "state=%d ready=%d connected=%d authorized=%d owner=%d mtu=%u pairing=%us "
              "bat=%umV level=%d hello=%lu clip=%d id=%lu size=%lu acked=%lu "
-             "inbox=%u unplayed=%u play=%d playing=%lu rx=%lu %lu/%lu msg='%s'",
+             "inbox=%u unplayed=%u play=%d playing=%lu rx=%lu %lu/%lu family=%d lit=%d %lus msg='%s'",
              s.state, s.ready, s.link.connected, s.link.authorized, s.link.has_owner,
              s.link.mtu, s.link.pairing_remaining_s, s.battery.mv, s.battery.level,
              (unsigned long)s.hello_pending, s.has_clip, (unsigned long)s.clip.id,
              (unsigned long)s.clip.size, (unsigned long)s.upload_acked, s.inbox_count,
              s.inbox_unplayed, s.play_enabled, (unsigned long)s.playing_msg,
              (unsigned long)s.rx_msg, (unsigned long)s.rx_received, (unsigned long)s.rx_size,
-             s.message);
+             s.family_hello, s.family_hello_lit, (unsigned long)s.family_hello_s, s.message);
     return 0;
 }
 

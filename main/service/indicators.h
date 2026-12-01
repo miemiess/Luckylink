@@ -37,14 +37,12 @@ void indicators_set_pairing(bool on);
 void indicators_notify_success(void);
 void indicators_notify_fault(void);
 
-/* 家人问候：开始提示（黄色呼吸，直到按键）/ 结束 / 是否仍在提示 */
+/* 家人问候：开始提示（黄色呼吸，直到按键）/ 结束 */
 void indicators_start_family_hello(void);
 void indicators_stop_family_hello(void);
-bool indicators_family_hello_active(void);
 
 /* RGB 测试：彩虹色一直循环，period_ms 为转一圈的时长。只在内存里，重启或关闭后恢复正常灯效 */
 #define INDICATORS_RAINBOW_DEFAULT_MS   3000
 #define INDICATORS_RAINBOW_MIN_MS       500
 #define INDICATORS_RAINBOW_MAX_MS       60000
 void indicators_set_rainbow(bool on, uint32_t period_ms);
-bool indicators_rainbow_active(void);

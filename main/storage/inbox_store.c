@@ -265,15 +265,6 @@ size_t inbox_store_list(inbox_msg_t *out, size_t max)
     return n;
 }
 
-bool inbox_store_find(uint32_t id, inbox_msg_t *out)
-{
-    lock();
-    const record_t *record = find_record(id);
-    if (record && out) to_info((size_t)(record - s_records), out);
-    unlock();
-    return record != NULL;
-}
-
 uint8_t inbox_store_queued_count(void)
 {
     lock();
@@ -289,15 +280,6 @@ bool inbox_store_head(inbox_msg_t *out)
     if (found) to_info(0, out);
     unlock();
     return found;
-}
-
-bool inbox_store_receiving(inbox_msg_t *out)
-{
-    lock();
-    const record_t *record = receiving_record();
-    if (record && out) to_info(s_count - 1, out);
-    unlock();
-    return record != NULL;
 }
 
 inbox_begin_result_t inbox_store_begin(uint32_t id, uint32_t size, uint32_t crc32)

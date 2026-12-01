@@ -467,11 +467,6 @@ const char *ble_service_device_name(void)
     return s_name;
 }
 
-const uint8_t *ble_service_device_id(void)
-{
-    return s_device_id;
-}
-
 static bool notify(uint16_t attr_handle, bool subscribed, const uint8_t *data, size_t len)
 {
     const uint16_t conn = s_conn;

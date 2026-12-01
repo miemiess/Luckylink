@@ -54,9 +54,8 @@ esp_err_t ble_service_init(const ble_service_callbacks_t *callbacks,
 /* 当前链路状态快照，可在任意任务调用 */
 void ble_service_get_state(ble_link_state_t *out);
 
-/* 设备名（LuckyLink-XXXX）和 128 位设备标识 */
+/* 设备名（LuckyLink-XXXX） */
 const char *ble_service_device_name(void);
-const uint8_t *ble_service_device_id(void);
 
 /* 发送 EVENT / AUDIO 通知。返回 false 表示没有发出（未就绪或发送缓冲已满），
  * 调用者应稍后重试，不能当作已发送 */

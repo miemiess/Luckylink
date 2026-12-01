@@ -27,7 +27,6 @@ typedef struct {
     bool has_clip;              /* 有待上传的片段 */
     clip_info_t clip;
     uint32_t upload_acked;      /* 上传已确认的字节数 */
-    uint32_t record_ms;         /* 正在录音时的已录时长 */
     /* 下行 */
     bool play_enabled;          /* 按键2短按播放开关 */
     uint8_t inbox_count;        /* 收件箱条数（含接收中的） */

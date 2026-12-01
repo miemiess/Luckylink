@@ -198,7 +198,6 @@ static void update_snapshot(void)
     snapshot.hello_pending = (uint32_t)event_store_count();
     snapshot.has_clip = clip_store_pending(&snapshot.clip);
     snapshot.upload_acked = audio_transfer_acked();
-    snapshot.record_ms = recorder_elapsed_ms();
     snapshot.play_enabled = g_app.play_enabled;
     inbox_msg_t messages[INBOX_MAX_MSGS];
     snapshot.inbox_count = (uint8_t)inbox_store_list(messages, INBOX_MAX_MSGS);

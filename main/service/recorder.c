@@ -36,8 +36,6 @@ static const char *TAG = "recorder";
 
 static recorder_callback_t s_callback;
 static QueueHandle_t s_queue;
-static volatile bool s_recording;
-static volatile uint32_t s_elapsed_ms;
 static volatile bool s_busy;        /* 已提交开始命令、本次录音还没结束 */
 static volatile bool s_cancel;      /* 恢复出厂：作废正在录的片段 */
 
@@ -113,8 +111,6 @@ static void record_clip(uint32_t clip_id)
     }
 
     const int64_t start_us = bsp_time_us();
-    s_elapsed_ms = 0;
-    s_recording = true;
     result.started = true;
     const recorder_event_t started = {.type = RECORDER_EVT_STARTED, .clip_id = clip_id};
     s_callback(&started);
@@ -152,13 +148,11 @@ static void record_clip(uint32_t clip_id)
             pending -= flush;
             memmove(s_pending, s_pending + flush, pending);
         }
-        s_elapsed_ms = (written + pending) / (LL_AUDIO_BYTES_PER_SEC / 1000);
     }
 
     /* 停止采集，把截止点之前还没写的数据写完 */
     ics43434_stop(bsp_board()->mic);
     enabled = false;
-    s_recording = false;
     const uint32_t keep = target > written ? target - written : 0;
     if (keep > pending) {
         ESP_LOGE(TAG, "internal error: keep %lu > pending %lu", (unsigned long)keep,
@@ -197,8 +191,6 @@ failed:
 
 done:
     if (enabled) ics43434_stop(bsp_board()->mic);
-    s_recording = false;
-    s_elapsed_ms = 0;
     if (result.status != LL_OK) clip_store_abort();
     if (s_cancel) {
         /* 被恢复出厂作废：控制器在 recorder_cancel() 里等待，不再回调 */
@@ -295,7 +287,3 @@ void recorder_request_erase(void)
     xQueueSend(s_queue, &command, 0);
 }
 
-uint32_t recorder_elapsed_ms(void)
-{
-    return s_recording ? s_elapsed_ms : 0;
-}

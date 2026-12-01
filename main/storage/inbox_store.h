@@ -50,13 +50,10 @@ uint32_t inbox_store_version(void);
 
 /* 按播放顺序列出全部留言，接收中的留言（如有）排在最后。返回条数 */
 size_t inbox_store_list(inbox_msg_t *out, size_t max);
-bool inbox_store_find(uint32_t id, inbox_msg_t *out);
 /* 播放列表里的条数（不含接收中的） */
 uint8_t inbox_store_queued_count(void);
 /* 播放列表第 1 条 */
 bool inbox_store_head(inbox_msg_t *out);
-/* 当前接收中的留言 */
-bool inbox_store_receiving(inbox_msg_t *out);
 
 /* MSG_BEGIN：检查参数和空间、分配块（规范 10.2 第 2 步） */
 inbox_begin_result_t inbox_store_begin(uint32_t id, uint32_t size, uint32_t crc32);

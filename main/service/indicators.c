@@ -156,11 +156,6 @@ void indicators_stop_family_hello(void)
     s_family_hello = false;
 }
 
-bool indicators_family_hello_active(void)
-{
-    return s_family_hello;
-}
-
 void indicators_set_rainbow(bool on, uint32_t period_ms)
 {
     if (period_ms == 0) period_ms = INDICATORS_RAINBOW_DEFAULT_MS;
@@ -168,7 +163,3 @@ void indicators_set_rainbow(bool on, uint32_t period_ms)
     s_rainbow = on;
 }
 
-bool indicators_rainbow_active(void)
-{
-    return s_rainbow;
-}

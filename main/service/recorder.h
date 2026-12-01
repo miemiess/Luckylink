@@ -54,5 +54,3 @@ bool recorder_cancel(uint32_t timeout_ms);
 /* 请求后台擦除槽（片段已交付或恢复出厂后调用） */
 void recorder_request_erase(void);
 
-/* 正在录音时返回已录时长（毫秒），否则返回 0 */
-uint32_t recorder_elapsed_ms(void);
