@@ -14,7 +14,7 @@
 #include "app_config.h"
 #include "app_controller.h"
 #include "audio_transfer.h"
-#include "bsp_nvs.h"
+#include "esp32s3_nvs.h"
 #include "buttons.h"
 #include "event_store.h"
 #include "inbox_store.h"

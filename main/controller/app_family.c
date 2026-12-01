@@ -15,9 +15,9 @@
 
 static void family_save(void)
 {
-    bsp_nvs_save(g_app.nvs, KEY_FAMILY_HELLO, &g_app.family,
+    esp32s3_nvs_save(g_app.nvs, KEY_FAMILY_HELLO, &g_app.family,
                  g_app.family.id ? sizeof(g_app.family) : 0);
-    bsp_nvs_save(g_app.nvs, KEY_FAMILY_RESULTS, g_app.family_results,
+    esp32s3_nvs_save(g_app.nvs, KEY_FAMILY_RESULTS, g_app.family_results,
                  g_app.family_result_count * sizeof(app_family_result_t));
     g_app.family_saved_s = g_app.family.pending_s;
 }
@@ -39,13 +39,13 @@ static void send_result(const app_family_result_t *result)
 
 void app_family_load(void)
 {
-    if (bsp_nvs_load_exact(g_app.nvs, KEY_FAMILY_HELLO, &g_app.family, sizeof(g_app.family)) !=
+    if (esp32s3_nvs_load_exact(g_app.nvs, KEY_FAMILY_HELLO, &g_app.family, sizeof(g_app.family)) !=
         ESP_OK) {
         g_app.family = (app_family_hello_t){0};
     }
     size_t size = sizeof(g_app.family_results);
     g_app.family_result_count =
-        bsp_nvs_load(g_app.nvs, KEY_FAMILY_RESULTS, g_app.family_results, &size) == ESP_OK
+        esp32s3_nvs_load(g_app.nvs, KEY_FAMILY_RESULTS, g_app.family_results, &size) == ESP_OK
             ? size / sizeof(app_family_result_t)
             : 0;
     g_app.family_saved_s = g_app.family.pending_s;

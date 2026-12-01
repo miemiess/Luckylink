@@ -4,16 +4,18 @@
 #include <string.h>
 #include "app_config.h"
 #include "app_controller.h"
-#include "bsp_console.h"
 #include "buttons.h"
+#include "esp32s3_console.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "indicators.h"
 
-#define CONSOLE_LINE_MAX        48
-
 static const char *TAG = "console";
+
+/* argv[1] 的数字，没有参数时返回 fallback */
+static long arg_number(int argc, char **argv, long fallback)
+{
+    return argc > 1 ? strtol(argv[1], NULL, 10) : fallback;
+}
 
 /* 模拟按住 mask 指定的键 hold_ms 后松开（与真实按键走同一条去抖和业务路径） */
 static void hold(uint32_t mask, uint32_t hold_ms)
@@ -23,19 +25,67 @@ static void hold(uint32_t mask, uint32_t hold_ms)
     buttons_inject(mask, false);
 }
 
-/* "cmd 123" 形式的数字参数；没有参数返回 fallback */
-static long number_arg(const char *line, size_t cmd_len, long fallback)
+static int cmd_hello(int argc, char **argv)
 {
-    return line[cmd_len] == ' ' ? strtol(line + cmd_len + 1, NULL, 10) : fallback;
+    hold(BUTTON_HELLO, 100);
+    return 0;
 }
 
-static bool is(const char *line, const char *cmd)
+static int cmd_short(int argc, char **argv)
 {
-    const size_t len = strlen(cmd);
-    return strncmp(line, cmd, len) == 0 && (line[len] == '\0' || line[len] == ' ');
+    hold(BUTTON_VOICE, 100);
+    return 0;
 }
 
-static void print_status(void)
+static int cmd_rec(int argc, char **argv)
+{
+    /* 长按：按住时长 = 600 ms 长按阈值 + 录音时长 */
+    const long ms = arg_number(argc, argv, 0);
+    if (ms <= 0 || ms > 60000) return 1;
+    hold(BUTTON_VOICE, APP_BTN_LONG_PRESS_MS + (uint32_t)ms);
+    return 0;
+}
+
+static int cmd_press(int argc, char **argv)
+{
+    buttons_inject(BUTTON_VOICE, true);
+    return 0;
+}
+
+static int cmd_release(int argc, char **argv)
+{
+    buttons_inject(BUTTON_VOICE, false);
+    return 0;
+}
+
+static int cmd_factory(int argc, char **argv)
+{
+    hold(BUTTON_HELLO | BUTTON_VOICE, APP_BTN_FACTORY_RESET_MS + 500);
+    return 0;
+}
+
+static int cmd_tone(int argc, char **argv)
+{
+    const long ms = arg_number(argc, argv, 2000);
+    app_controller_debug_add_tone(ms > 0 ? (uint32_t)ms : 2000);
+    return 0;
+}
+
+static int cmd_fh(int argc, char **argv)
+{
+    const long s = arg_number(argc, argv, 0);
+    if (s <= 0) return 1;
+    app_controller_debug_advance_family_hello((uint32_t)s);
+    return 0;
+}
+
+static int cmd_inbox(int argc, char **argv)
+{
+    app_controller_debug_list_inbox();
+    return 0;
+}
+
+static int cmd_status(int argc, char **argv)
 {
     app_snapshot_t s;
     app_controller_get_snapshot(&s);
@@ -50,65 +100,52 @@ static void print_status(void)
              s.inbox_unplayed, s.play_enabled, (unsigned long)s.playing_msg,
              (unsigned long)s.rx_msg, (unsigned long)s.rx_received, (unsigned long)s.rx_size,
              s.message);
+    return 0;
 }
 
-static void run_command(const char *line)
+static int cmd_rainbow(int argc, char **argv)
 {
-    if (is(line, "hello")) {
-        hold(BUTTON_HELLO, 100);
-    } else if (is(line, "rec")) {
-        /* 长按：按住时长 = 600 ms 长按阈值 + 录音时长 */
-        const long ms = number_arg(line, 3, 0);
-        if (ms > 0 && ms <= 60000) hold(BUTTON_VOICE, APP_BTN_LONG_PRESS_MS + (uint32_t)ms);
-    } else if (is(line, "short")) {
-        hold(BUTTON_VOICE, 100);
-    } else if (is(line, "press")) {
-        buttons_inject(BUTTON_VOICE, true);
-    } else if (is(line, "release")) {
-        buttons_inject(BUTTON_VOICE, false);
-    } else if (is(line, "factory")) {
-        /* 两个键同时按住 8 秒：恢复出厂 */
-        hold(BUTTON_HELLO | BUTTON_VOICE, APP_BTN_FACTORY_RESET_MS + 500);
-    } else if (is(line, "tone")) {
-        const long ms = number_arg(line, 4, 2000);
-        app_controller_debug_add_tone(ms > 0 ? (uint32_t)ms : 2000);
-    } else if (is(line, "fh")) {
-        /* 家人问候计时快进，例如 fh 300 进入暂停期，fh 43200 触发 12 小时超时 */
-        const long s = number_arg(line, 2, 0);
-        if (s > 0) app_controller_debug_advance_family_hello((uint32_t)s);
-    } else if (is(line, "inbox")) {
-        app_controller_debug_list_inbox();
-    } else if (is(line, "status")) {
-        print_status();
-    } else if (strcmp(line, "rainbow off") == 0) {
+    /* rainbow [一圈毫秒数] / rainbow off：与 APP 的 RGB_TEST 命令相同 */
+    if (argc > 1 && strcmp(argv[1], "off") == 0) {
         indicators_set_rainbow(false, 0);
-    } else if (is(line, "rainbow")) {
-        /* rainbow [一圈毫秒数]：RGB 灯彩虹色循环，与 APP 的 RGB_TEST 命令相同 */
-        const long ms = number_arg(line, 7, 0);
+    } else {
+        const long ms = arg_number(argc, argv, 0);
         indicators_set_rainbow(true, ms > 0 ? (uint32_t)ms : 0);
-    } else if (is(line, "reset")) {
-        app_controller_factory_reset();
-    } else if (line[0] != '\0') {
-        ESP_LOGW(TAG, "unknown command '%s'", line);
     }
+    return 0;
 }
 
-static void console_task(void *arg)
+static int cmd_reset(int argc, char **argv)
 {
-    char line[CONSOLE_LINE_MAX];
-    for (;;) {
-        bsp_console_read_line(line, sizeof(line));
-        run_command(line);
-    }
+    app_controller_factory_reset();
+    return 0;
 }
+
+static const esp32s3_console_cmd_t s_commands[] = {
+    {"hello", "press key1 once", cmd_hello},
+    {"short", "short-press key2 (play / stop)", cmd_short},
+    {"rec", "rec <ms>: hold key2 to record ms", cmd_rec},
+    {"press", "press key2 (no release)", cmd_press},
+    {"release", "release key2", cmd_release},
+    {"factory", "hold both keys 8 s (factory reset)", cmd_factory},
+    {"tone", "tone [ms]: add a test tone message", cmd_tone},
+    {"fh", "fh <s>: fast-forward family hello timer", cmd_fh},
+    {"inbox", "print the playlist", cmd_inbox},
+    {"status", "print controller state", cmd_status},
+    {"rainbow", "rainbow [ms] | rainbow off: RGB test", cmd_rainbow},
+    {"reset", "factory reset now", cmd_reset},
+};
 
 void debug_console_start(void)
 {
-    if (bsp_console_init() != ESP_OK) {
-        ESP_LOGW(TAG, "USB Serial/JTAG driver install failed, console disabled");
-        return;
+    const esp32s3_console_config_t config = {
+        .commands = s_commands,
+        .command_count = BSP_ARRAY_SIZE(s_commands),
+        .task_stack = APP_TASK_CONSOLE_STACK,
+        .task_priority = APP_TASK_CONSOLE_PRIO,
+        .line_max = 48,
+    };
+    if (esp32s3_console_start(&config) != ESP_OK) {
+        ESP_LOGW(TAG, "USB Serial/JTAG console unavailable");
     }
-    xTaskCreate(console_task, "console", APP_TASK_CONSOLE_STACK, NULL, APP_TASK_CONSOLE_PRIO,
-                NULL);
-    ESP_LOGI(TAG, "debug commands on USB Serial/JTAG (Type-C)");
 }

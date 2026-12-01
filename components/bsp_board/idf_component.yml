@@ -1,0 +1,44 @@
+# esp32s3-bsp 库的组件，按标签锁定版本（升级库时同时改所有 version）。
+# 本地同时改库代码时，可在某一项下加 override_path: "E:/workfloder/esp32s3-bsp/components/<组件>"
+dependencies:
+  idf: ">=5.4"
+  bsp_common:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/bsp_common
+    version: v0.1.0
+  esp32s3_key:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/esp32s3_key
+    version: v0.1.0
+  esp32s3_led:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/esp32s3_led
+    version: v0.1.0
+  esp32s3_adc_battery:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/esp32s3_adc_battery
+    version: v0.1.0
+  esp32s3_power:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/esp32s3_power
+    version: v0.1.0
+  esp32s3_storage:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/esp32s3_storage
+    version: v0.1.0
+  esp32s3_console:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/esp32s3_console
+    version: v0.1.0
+  ws2812:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/ws2812
+    version: v0.1.0
+  ics43434:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/ics43434
+    version: v0.1.0
+  max98357a:
+    git: https://github.com/miemiess/esp32s3-bsp.git
+    path: components/max98357a
+    version: v0.1.0

@@ -1,0 +1,140 @@
+dependencies:
+  bsp_common:
+    component_hash: de654482ae830d0be8c785c100bf5d58d517f4f22433cb0d82af0e32c8f7bcba
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/bsp_common
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  esp32s3_adc_battery:
+    component_hash: 6ca5ca11c039b0134e769c304e329252ad37499f23a729a4af0f6e616a5ca085
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/esp32s3_adc_battery
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  esp32s3_console:
+    component_hash: 2120494108a1c62738f80b952d65b5886e21d57bdd213e50f8ae8658da591932
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/esp32s3_console
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  esp32s3_key:
+    component_hash: 227bed05bd25c61ced8ad5b73fe333766862dd197cf639bb205b1054d0f470ee
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/esp32s3_key
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  esp32s3_led:
+    component_hash: 6b5ea77915c9d107edc602d0e8476784908e7d6777c3614fc7c9a906138feab4
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/esp32s3_led
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  esp32s3_power:
+    component_hash: 9bcfa160bd3d63e5a3ec66edceaffc3c90a4f1ba72926b4df542adb5a07e1d34
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/esp32s3_power
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  esp32s3_storage:
+    component_hash: 4bfdd755361eadb1554c9d00a1c5e165a27647210d67afce20b2b8e09ecf61f6
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/esp32s3_storage
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  ics43434:
+    component_hash: 8394fc054d5ae73e51f51ee085ee09b2fa4397fd10791533af52a907498f8eda
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/ics43434
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  idf:
+    source:
+      type: idf
+    version: 5.5.6
+  max98357a:
+    component_hash: 7d7f8e135a3f2901afd5f1c40da09ac4167b085a292120250ad892b93f5eee05
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/max98357a
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+  ws2812:
+    component_hash: 72e92d45d7ffaf046931794eb939001a315c8a361955ae08ac3ec290e5c5b384
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/miemiess/esp32s3-bsp.git
+      path: components/ws2812
+      type: git
+    targets:
+    - esp32s3
+    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+direct_dependencies:
+- bsp_common
+- esp32s3_adc_battery
+- esp32s3_console
+- esp32s3_key
+- esp32s3_led
+- esp32s3_power
+- esp32s3_storage
+- ics43434
+- idf
+- max98357a
+- ws2812
+manifest_hash: 0a6645c0b99658ab8b88bbf4d31707af17a24a13285c75538fda2397c14b1440
+target: esp32s3
+version: 2.0.0

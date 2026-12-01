@@ -46,6 +46,9 @@ idf.py -p COMx flash
 idf.py -p COMx monitor --no-reset
 ```
 
+第一次编译时，组件管理器会从私有仓库 esp32s3-bsp 下载驱动组件，本机 git 需要有该仓库的访问权限；
+下载结果记录在 `dependencies.lock`，之后离线也能编译。
+
 监视器要加 `--no-reset`，否则一打开就会复位芯片。端口打不开时进下载模式：按住 BOOT（SW1），
 按一下 RESET（SW2），再松开 SW1。更多说明见 [产品板指南](Docs/产品板指南.md) 第 2 节。
 
@@ -128,21 +131,19 @@ python tools/luckylink_app.py
 
 ## 工程结构
 
-分两层：`components/` 只放 **BSP**（底层驱动 + 通用功能函数，与业务无关，可单独拷到别的工程复用）；
-`main/` 是**业务层**。业务代码只经 `bsp_board.h` 访问硬件，不直接调用 ESP-IDF 外设驱动。
+分三层，按 [esp32s3-bsp](https://github.com/miemiess/esp32s3-bsp)（私有仓库）的组件规范组织：
+
+1. **驱动**：来自 esp32s3-bsp 库，按硬件型号命名（`ws2812`、`ics43434`、`max98357a`、`esp32s3_key` 等），
+   版本锁定在 [components/bsp_board/idf_component.yml](components/bsp_board/idf_component.yml)，
+   编译时由组件管理器下载到 `managed_components/`（不提交），解析结果记在 `dependencies.lock`（提交）；
+2. **板级**：`components/bsp_board` 是本工程唯一的本地组件，只放引脚表和装配；
+3. **业务**：`main/`。只 include `bsp_board.h`，用 `bsp_board()` 拿到设备句柄再调用库函数，
+   不直接调用 ESP-IDF 外设驱动，也不出现引脚。
 
 ```text
-components/                 BSP：每个模块一个组件，驱动的引脚由调用者传入，模块本身不含引脚
-  bsp_common/               时间（bsp_time）、CRC32（bsp_crc32）、常用宏（bsp_util）
-  bsp_key/                  GPIO 按键读取 + 通用去抖器
-  bsp_led/                  GPIO 指示灯
-  bsp_ws2812/               WS2812 RGB 灯（RMT）+ 颜色函数（色环、呼吸、闪烁）
-  bsp_audio/                I2S 麦克风、I2S 功放 + PCM 处理（声道、抽取、增益、音量）
-  bsp_battery/              ADC 电池电压（校准、截尾平均、分压换算）
-  bsp_power/                深度睡眠 / 唤醒、重启、Flash 容量
-  bsp_storage/              NVS 封装（bsp_nvs）、数据分区查找与擦除（bsp_partition）
-  bsp_console/              USB Serial/JTAG 按行读取
-  bsp_board/                产品 PCB 的引脚表 bsp_board_config.h，把上面的驱动装配到这块板上
+components/
+  bsp_board/                产品 PCB 的引脚表 bsp_board_config.h + 装配 bsp_board.c + 库依赖 idf_component.yml
+managed_components/         （编译时自动下载）esp32s3-bsp 的 10 个组件
 main/                       业务层
   main.c                    启动顺序
   app_config.h              固件版本、FreeRTOS 任务表、交互参数（长按时长、配对窗口、分区名等）

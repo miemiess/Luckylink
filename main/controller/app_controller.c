@@ -173,7 +173,7 @@ static void do_factory_reset(void)
     sleep_until_key("FACTORY RESET");
     /* 睡眠关闭：重启，重启后未绑定，直接开放配对 */
     ESP_LOGW(TAG, "deep sleep disabled: restarting instead of sleeping");
-    bsp_power_restart();
+    esp32s3_power_restart();
 }
 
 /* 未绑定且配对窗口已结束 */
@@ -345,7 +345,7 @@ esp_err_t app_controller_start(void)
     }
 
     /* 1. 存储：控制器自己的设置、问候队列、录音槽、收件箱 */
-    esp_err_t ret = bsp_nvs_open(NVS_NAMESPACE, &g_app.nvs);
+    esp_err_t ret = esp32s3_nvs_open(NVS_NAMESPACE, &g_app.nvs);
     if (ret == ESP_OK) ret = event_store_init();
     if (ret == ESP_OK) ret = clip_store_init();
     if (ret == ESP_OK) ret = inbox_store_init();

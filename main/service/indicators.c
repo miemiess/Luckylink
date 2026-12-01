@@ -90,14 +90,14 @@ static void indicators_task(void *arg)
         } else if (!s_connected) {
             b = IDLE_BLUE_LEVEL;
         }
-        bsp_ws2812_set(r, g, b);
+        if (bsp_board()->rgb) ws2812_show(bsp_board()->rgb, r, g, b);
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(TICK_MS));
     }
 }
 
 esp_err_t indicators_init(void)
 {
-    bsp_led_set(BSP_LED_REC, false);
+    esp32s3_led_set(bsp_board()->rec_led, false);
     if (xTaskCreate(indicators_task, "indicators", APP_TASK_INDICATORS_STACK, NULL,
                     APP_TASK_INDICATORS_PRIO, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
@@ -108,7 +108,7 @@ esp_err_t indicators_init(void)
 void indicators_set_recording(bool on)
 {
     s_recording = on;
-    bsp_led_set(BSP_LED_REC, on);      /* 录音灯不等下一个节拍，立即生效 */
+    esp32s3_led_set(bsp_board()->rec_led, on);      /* 录音灯不等下一个节拍，立即生效 */
 }
 
 void indicators_set_playing(bool on)

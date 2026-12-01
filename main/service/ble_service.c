@@ -2,7 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "bsp_nvs.h"
+#include "esp32s3_nvs.h"
 #include "bsp_time.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -236,7 +236,7 @@ static void start_advertising(void)
 
 static void save_owner(void)
 {
-    bsp_nvs_save(s_nvs, KEY_OWNER, &s_owner, sizeof(s_owner));
+    esp32s3_nvs_save(s_nvs, KEY_OWNER, &s_owner, sizeof(s_owner));
 }
 
 /* 链路加密完成后判断对端是否有权使用业务功能 */
@@ -378,20 +378,20 @@ static void host_task(void *arg)
 
 static esp_err_t load_identity(void)
 {
-    esp_err_t ret = bsp_nvs_open(NVS_NAMESPACE, &s_nvs);
+    esp_err_t ret = esp32s3_nvs_open(NVS_NAMESPACE, &s_nvs);
     if (ret != ESP_OK) return ret;
 
     /* 128 位设备标识：首次上电随机生成并持久化，之后不变 */
-    if (bsp_nvs_load_exact(s_nvs, KEY_DEVICE_ID, s_device_id, sizeof(s_device_id)) != ESP_OK) {
+    if (esp32s3_nvs_load_exact(s_nvs, KEY_DEVICE_ID, s_device_id, sizeof(s_device_id)) != ESP_OK) {
         esp_fill_random(s_device_id, sizeof(s_device_id));
-        ret = bsp_nvs_save(s_nvs, KEY_DEVICE_ID, s_device_id, sizeof(s_device_id));
+        ret = esp32s3_nvs_save(s_nvs, KEY_DEVICE_ID, s_device_id, sizeof(s_device_id));
         if (ret != ESP_OK) return ret;
     }
     snprintf(s_name, sizeof(s_name), "LuckyLink-%02X%02X",
              s_device_id[BLE_SERVICE_DEVICE_ID_LEN - 2],
              s_device_id[BLE_SERVICE_DEVICE_ID_LEN - 1]);
 
-    s_has_owner = bsp_nvs_load_exact(s_nvs, KEY_OWNER, &s_owner, sizeof(s_owner)) == ESP_OK;
+    s_has_owner = esp32s3_nvs_load_exact(s_nvs, KEY_OWNER, &s_owner, sizeof(s_owner)) == ESP_OK;
     return ESP_OK;
 }
 
@@ -519,7 +519,7 @@ void ble_service_tick(void)
 void ble_service_unbind(void)
 {
     s_has_owner = false;
-    bsp_nvs_erase(s_nvs, KEY_OWNER);
+    esp32s3_nvs_erase(s_nvs, KEY_OWNER);
     ble_store_clear();
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE) {

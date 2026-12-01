@@ -11,6 +11,8 @@
  *   status           打印当前状态
  *   rainbow [毫秒] / rainbow off   RGB 灯彩虹测试
  *   reset            直接恢复出厂
+ *   help             列出全部命令
+ * 命令表和行读取由 esp32s3-bsp 的 esp32s3_console 实现；
  * 模拟的按键和真实按键走同一条去抖和业务路径。
  */
 #pragma once

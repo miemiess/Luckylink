@@ -42,7 +42,7 @@ typedef struct {
     char message[40];           /* 最近一条提示 */
 } app_snapshot_t;
 
-/* 初始化各业务模块并启动控制器任务。须在 bsp_nvs_init() 和 bsp_board_init() 之后调用 */
+/* 初始化各业务模块并启动控制器任务。须在 esp32s3_nvs_init() 和 bsp_board_init() 之后调用 */
 esp_err_t app_controller_start(void);
 
 /* 读取状态快照，可在任意任务调用 */

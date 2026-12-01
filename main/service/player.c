@@ -40,9 +40,8 @@ static volatile uint32_t s_played_bytes;
 static esp_err_t s_start_result;
 
 static int16_t s_mono[CHUNK_SAMPLES];
-static int16_t s_stereo[CHUNK_SAMPLES * 2];
 
-/* 读一块单声道 PCM 并复制到左右声道，返回立体声字节数；出错返回 -1 */
+/* 读一块单声道 PCM 到 s_mono，返回样本数；出错返回 -1。音量和左右声道由功放驱动处理 */
 static int load_chunk(const play_command_t *command, uint32_t offset)
 {
     uint32_t len = command->size - offset;
@@ -59,10 +58,7 @@ static int load_chunk(const play_command_t *command, uint32_t offset)
     } else if (inbox_store_read(command->msg_id, offset, s_mono, len) != ESP_OK) {
         return -1;
     }
-    const size_t samples = len / 2;
-    bsp_pcm_volume(s_mono, samples, BOARD_SPK_VOLUME);
-    bsp_pcm_mono_to_stereo(s_mono, samples, s_stereo);
-    return (int)(samples * BSP_PCM_STEREO_FRAME_BYTES);
+    return (int)(len / 2);
 }
 
 /* 播放结束时决定由谁收尾：停止请求方等信号量，否则回调 */
@@ -90,14 +86,14 @@ static void finish(const play_command_t *command, bool error)
 
 static void play(const play_command_t *command)
 {
+    max98357a_handle_t speaker = bsp_board()->speaker;
     s_played_bytes = 0;
     bool error = false;
+    uint32_t offset = 0;
 
-    /* 先装入第一块再启动时钟，开头没有静音空隙 */
-    int bytes = load_chunk(command, 0);
-    esp_err_t ret = bytes > 0 ? ESP_OK : ESP_FAIL;
-    size_t loaded = 0;
-    if (ret == ESP_OK) ret = bsp_i2s_spk_start(s_stereo, (size_t)bytes, &loaded);
+    /* 第一块随启动一起装入 DMA，开头没有静音空隙 */
+    int samples = load_chunk(command, 0);
+    esp_err_t ret = samples > 0 ? max98357a_start(speaker, s_mono, (size_t)samples) : ESP_FAIL;
 
     /* 通知 player_play()：已经开始输出，或启动失败 */
     s_start_result = ret;
@@ -107,25 +103,17 @@ static void play(const play_command_t *command)
         error = true;
         goto done;
     }
-
-    /* 预加载可能没有装下整块，剩余部分正常写入 */
-    uint32_t offset = 0;
-    size_t written = 0;
-    if (loaded < (size_t)bytes) {
-        ret = bsp_i2s_spk_write((uint8_t *)s_stereo + loaded, (size_t)bytes - loaded, &written,
-                                WRITE_TIMEOUT_MS);
-    }
-    offset += (uint32_t)bytes / 2;
+    offset = (uint32_t)samples * 2;
     s_played_bytes = offset;
 
     while (ret == ESP_OK && offset < command->size && !s_stop_request) {
-        bytes = load_chunk(command, offset);
-        if (bytes < 0) {
+        samples = load_chunk(command, offset);
+        if (samples < 0) {
             ret = ESP_FAIL;
             break;
         }
-        ret = bsp_i2s_spk_write(s_stereo, (size_t)bytes, &written, WRITE_TIMEOUT_MS);
-        offset += (uint32_t)bytes / 2;
+        ret = max98357a_write(speaker, s_mono, (size_t)samples, WRITE_TIMEOUT_MS);
+        offset += (uint32_t)samples * 2;
         s_played_bytes = offset;
     }
     if (ret != ESP_OK) {
@@ -140,7 +128,7 @@ static void play(const play_command_t *command)
     }
 
 done:
-    bsp_i2s_spk_stop();     /* 停止时钟：功放不能关断，没有时钟即无输出 */
+    max98357a_stop(speaker);    /* 停止时钟：功放不能关断，没有时钟即无输出 */
     finish(command, error);
 }
 
@@ -155,7 +143,7 @@ static void player_task(void *arg)
 esp_err_t player_init(player_callback_t callback)
 {
     if (!callback) return ESP_ERR_INVALID_ARG;
-    if (!bsp_i2s_spk_ready()) return ESP_ERR_INVALID_STATE;
+    if (!bsp_board()->speaker) return ESP_ERR_INVALID_STATE;  /* 须先 bsp_board_audio_init() */
     s_callback = callback;
     s_queue = xQueueCreate(1, sizeof(play_command_t));
     s_started = xSemaphoreCreateBinary();

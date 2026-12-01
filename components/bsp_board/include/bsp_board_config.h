@@ -1,6 +1,7 @@
 /*
  * 板级配置：LuckyLink 产品 PCB（开发规范第 3 节“硬件与GPIO唯一映射”）。
  * 本工程的引脚和电气参数只在这里定义，业务代码经 bsp_board.h 引用，不得硬编码。
+ * 驱动来自 esp32s3-bsp 库（版本见 bsp_board/idf_component.yml），装配在 bsp_board.c。
  *
  * 新板到手后要核实的项目都标了【待实测】，清单见 Docs/产品板指南.md。
  *
@@ -45,8 +46,7 @@
 /* 电压读取暂不启用（以后再开发，2026-11-27）：电量一直报“未知”（STATUS 电压 0），
  * 不会因电量拒绝录音和播放，也不亮低电量灯。启用时改回 1 */
 #define BOARD_BAT_ENABLED               0
-#define BOARD_BAT_ADC_CHANNEL           0       /* ADC1_CH0 = GPIO1 */
-#define BOARD_BAT_ATTEN_DB              12      /* 覆盖 4.2 V 电池经 1:2 分压后的 2.1 V */
+#define BOARD_PIN_BAT_ADC               1       /* ADC1_CH0；12 dB 衰减覆盖 4.2 V 经 1:2 分压后的 2.1 V */
 #define BOARD_BAT_DIVIDER_NUM           2       /* Vbat = Vadc * 2 */
 #define BOARD_BAT_DIVIDER_DEN           1
 #define BOARD_BAT_OFFSET_MV             0       /* 【待实测】用万用表对比后修正 */

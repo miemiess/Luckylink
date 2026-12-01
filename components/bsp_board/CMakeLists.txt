@@ -1,6 +1,7 @@
-# 板级支持包总入口：产品 PCB 的引脚表（include/bsp_board_config.h）和驱动装配。
-# 公开依赖全部 BSP 驱动，业务代码只需 REQUIRES bsp_board
+# 板级入口：LuckyLink 产品 PCB 的引脚表（include/bsp_board_config.h）和装配（bsp_board.c）。
+# 驱动来自 esp32s3-bsp 库，版本锁定在 idf_component.yml；这里公开依赖它们，
+# 业务代码只需 PRIV_REQUIRES bsp_board 就能 include 全部驱动头文件
 idf_component_register(SRCS "bsp_board.c"
                        INCLUDE_DIRS "include"
-                       REQUIRES bsp_common bsp_key bsp_led bsp_ws2812 bsp_audio bsp_battery
-                                bsp_power bsp_storage bsp_console)
+                       REQUIRES bsp_common esp32s3_key esp32s3_led esp32s3_adc_battery esp32s3_power
+                                esp32s3_storage esp32s3_console ws2812 ics43434 max98357a)

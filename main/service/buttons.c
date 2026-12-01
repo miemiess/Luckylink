@@ -91,8 +91,8 @@ static void on_hold(gesture_t *g, int64_t now)
 static void buttons_task(void *arg)
 {
     /* 以上电时的状态为起点：已经按住的键不会产生按下事件 */
-    bsp_key_debounce_t debounce;
-    bsp_key_debounce_init(&debounce, bsp_key_read() & ALL_BUTTONS, APP_BTN_POLL_MS,
+    esp32s3_key_debounce_t debounce;
+    esp32s3_key_debounce_init(&debounce, esp32s3_key_read(bsp_board()->keys) & ALL_BUTTONS, APP_BTN_POLL_MS,
                           APP_BTN_DEBOUNCE_MS);
     gesture_t gesture = {0};
     TickType_t wake = xTaskGetTickCount();
@@ -100,17 +100,17 @@ static void buttons_task(void *arg)
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(APP_BTN_POLL_MS));
         const int64_t now = bsp_time_us();
-        const uint32_t raw = (bsp_key_read() | s_injected) & ALL_BUTTONS;
-        const uint32_t changed = bsp_key_debounce_update(&debounce, raw, now);
+        const uint32_t raw = (esp32s3_key_read(bsp_board()->keys) | s_injected) & ALL_BUTTONS;
+        const uint32_t changed = esp32s3_key_debounce_update(&debounce, raw, now);
 
         /* 同一节拍内两个键都变化时按键1先处理，与按键序号一致 */
         if (changed & BUTTON_HELLO) {
             on_hello(&gesture, debounce.stable & BUTTON_HELLO,
-                     debounce.change_us[BSP_KEY_HELLO]);
+                     debounce.change_us[BOARD_KEY_HELLO]);
         }
         if (changed & BUTTON_VOICE) {
             on_voice(&gesture, debounce.stable & BUTTON_VOICE,
-                     debounce.change_us[BSP_KEY_VOICE]);
+                     debounce.change_us[BOARD_KEY_VOICE]);
         }
         on_hold(&gesture, now);
     }

@@ -117,10 +117,8 @@ LuckyLink/
     CMakeLists.txt
     sdkconfig.defaults
     partitions.csv
-    components/          # BSP：只放底层驱动和通用函数，每个模块一个组件，可复用
-      bsp_common/        # 时间、CRC32、常用宏
-      bsp_key/ bsp_led/ bsp_ws2812/ bsp_audio/ bsp_battery/ bsp_power/ bsp_storage/ bsp_console/
-      bsp_board/         # 本板引脚表 bsp_board_config.h + 驱动装配
+    components/
+      bsp_board/         # 本板引脚表 bsp_board_config.h + 装配；驱动来自 esp32s3-bsp 库（idf_component.yml 锁定版本）
     main/                # 业务层
       main.c             # 启动顺序
       app_config.h       # 固件版本、FreeRTOS 任务表、交互参数

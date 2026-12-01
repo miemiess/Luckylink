@@ -22,7 +22,7 @@ static battery_status_t s_status = {.mv = 0, .percent = 255, .level = BATTERY_UN
 static bool read_battery_mv(uint16_t *mv)
 {
     uint32_t value = 0;
-    if (bsp_battery_read_mv(&value) != ESP_OK) return false;
+    if (esp32s3_adc_battery_read_mv(bsp_board()->battery, &value) != ESP_OK) return false;
     if (value < APP_BAT_VALID_MIN_MV || value > APP_BAT_VALID_MAX_MV) return false;
     *mv = (uint16_t)value;
     return true;

@@ -1,49 +1,51 @@
 /*
- * 板级支持包总入口：把通用驱动（bsp_key / bsp_led / bsp_ws2812 / bsp_audio / bsp_battery /
- * bsp_power）按 bsp_board_config.h 的引脚装配到 LuckyLink 产品 PCB 上。
+ * 板级入口：LuckyLink 产品 PCB。业务代码只 include 这个文件。
  *
- * 业务代码只 include 本文件：初始化用这里的 bsp_board_*()，运行时直接调用各驱动的函数，
- * 键和灯用下面的编号访问，例如 bsp_led_set(BSP_LED_REC, true)。
+ * 驱动都来自 esp32s3-bsp 库（ws2812、ics43434、max98357a、esp32s3_*），本组件只做一件事：
+ * 按 bsp_board_config.h 的引脚创建各设备，之后业务代码用 bsp_board() 拿到句柄，
+ * 再直接调用库里的函数，例如 esp32s3_led_set(bsp_board()->rec_led, true)。
  */
 #pragma once
 
 #include <stdbool.h>
-#include "bsp_battery.h"
 #include "bsp_board_config.h"
-#include "bsp_color.h"
-#include "bsp_crc32.h"
-#include "bsp_i2s_mic.h"
-#include "bsp_i2s_spk.h"
-#include "bsp_key.h"
-#include "bsp_led.h"
-#include "bsp_pcm.h"
-#include "bsp_power.h"
-#include "bsp_time.h"
-#include "bsp_util.h"
-#include "bsp_ws2812.h"
+#include "bsp_common.h"
+#include "esp32s3_adc_battery.h"
+#include "esp32s3_key.h"
+#include "esp32s3_led.h"
+#include "esp32s3_power.h"
 #include "esp_err.h"
+#include "ics43434.h"
+#include "max98357a.h"
+#include "ws2812.h"
 
-/* bsp_key_read() 的位序号 */
+/* esp32s3_key_read(bsp_board()->keys) 的位序号 */
 typedef enum {
-    BSP_KEY_HELLO = 0,      /* 按键1 */
-    BSP_KEY_VOICE = 1,      /* 按键2 */
-    BSP_KEY_COUNT,
-} bsp_key_id_t;
+    BOARD_KEY_HELLO = 0,    /* 按键1 */
+    BOARD_KEY_VOICE = 1,    /* 按键2 */
+    BOARD_KEY_COUNT,
+} board_key_t;
 
-/* bsp_led_set() 的编号 */
-typedef enum {
-    BSP_LED_REC = 0,        /* 红色录音灯 */
-    BSP_LED_COUNT,
-} bsp_led_id_t;
+typedef struct {
+    esp32s3_key_handle_t keys;
+    esp32s3_led_handle_t rec_led;           /* 红色录音灯 */
+    ws2812_handle_t rgb;                    /* 中央 RGB 灯；不可用时为 NULL */
+    ics43434_handle_t mic;                  /* bsp_board_audio_init() 成功后有效 */
+    max98357a_handle_t speaker;             /* 同上 */
+    esp32s3_adc_battery_handle_t battery;   /* bsp_board_battery_init() 成功后有效 */
+} bsp_board_t;
 
 /* 按键、录音灯、RGB 灯。第一件事是让录音灯熄灭；RGB 不可用只告警 */
 esp_err_t bsp_board_init(void);
 
-/* 麦克风（I2S RX）和功放（I2S TX） */
+/* 麦克风（I2S0 RX）和功放（I2S1 TX） */
 esp_err_t bsp_board_audio_init(void);
 
 /* 电池电压采样。板级配置关闭了电压读取时返回 ESP_ERR_NOT_SUPPORTED */
 esp_err_t bsp_board_battery_init(void);
+
+/* 各设备的句柄 */
+const bsp_board_t *bsp_board(void);
 
 /* 本次启动是否由按键从深度睡眠唤醒 */
 bool bsp_board_woken_by_key(void);

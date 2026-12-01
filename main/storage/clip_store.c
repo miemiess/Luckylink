@@ -1,8 +1,8 @@
 #include "clip_store.h"
 
 #include "app_config.h"
-#include "bsp_nvs.h"
-#include "bsp_partition.h"
+#include "esp32s3_nvs.h"
+#include "esp32s3_partition.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -56,7 +56,7 @@ static void unlock(void)
 
 static esp_err_t save_slot(void)
 {
-    return bsp_nvs_save(s_nvs, KEY_SLOT, &s_slot, sizeof(s_slot));
+    return esp32s3_nvs_save(s_nvs, KEY_SLOT, &s_slot, sizeof(s_slot));
 }
 
 static clip_info_t slot_info(void)
@@ -69,20 +69,20 @@ esp_err_t clip_store_init(void)
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
 
-    s_partition = bsp_partition_find(APP_CLIP_PARTITION_SUBTYPE, APP_CLIP_PARTITION_LABEL);
+    s_partition = esp32s3_partition_find(APP_CLIP_PARTITION_SUBTYPE, APP_CLIP_PARTITION_LABEL);
     if (!s_partition) return ESP_ERR_NOT_FOUND;
     s_capacity = BSP_MIN(s_partition->size, (uint32_t)LL_AUDIO_MAX_BYTES);
 
-    esp_err_t ret = bsp_nvs_open(NVS_NAMESPACE, &s_nvs);
+    esp_err_t ret = esp32s3_nvs_open(NVS_NAMESPACE, &s_nvs);
     if (ret != ESP_OK) return ret;
-    s_next_id = bsp_nvs_get_u32(s_nvs, KEY_NEXT_ID, 1);
+    s_next_id = esp32s3_nvs_get_u32(s_nvs, KEY_NEXT_ID, 1);
 
     size_t size = sizeof(s_tombstones);
-    s_tombstone_count = bsp_nvs_load(s_nvs, KEY_TOMBSTONES, s_tombstones, &size) == ESP_OK
+    s_tombstone_count = esp32s3_nvs_load(s_nvs, KEY_TOMBSTONES, s_tombstones, &size) == ESP_OK
                             ? size / sizeof(clip_info_t)
                             : 0;
 
-    if (bsp_nvs_load_exact(s_nvs, KEY_SLOT, &s_slot, sizeof(s_slot)) != ESP_OK) {
+    if (esp32s3_nvs_load_exact(s_nvs, KEY_SLOT, &s_slot, sizeof(s_slot)) != ESP_OK) {
         /* 首次上电：分区内容未知，整槽擦除 */
         s_slot = (slot_record_t){.state = SLOT_DIRTY};
         save_slot();
@@ -119,7 +119,7 @@ esp_err_t clip_store_erase(void)
     if (!dirty) return ESP_ERR_INVALID_STATE;
 
     if (bytes == 0 || bytes > s_partition->size) bytes = s_partition->size;
-    esp_err_t ret = bsp_partition_erase(s_partition, 0, bytes);
+    esp_err_t ret = esp32s3_partition_erase(s_partition, 0, bytes);
     if (ret != ESP_OK) return ret;
 
     lock();
@@ -147,7 +147,7 @@ uint32_t clip_store_capacity(void)
 esp_err_t clip_store_alloc_id(uint32_t *id)
 {
     if (s_next_id == UINT32_MAX) return ESP_ERR_INVALID_SIZE;   /* 不回绕 */
-    esp_err_t ret = bsp_nvs_set_u32(s_nvs, KEY_NEXT_ID, s_next_id + 1);
+    esp_err_t ret = esp32s3_nvs_set_u32(s_nvs, KEY_NEXT_ID, s_next_id + 1);
     if (ret != ESP_OK) return ret;
     *id = s_next_id++;
     return ESP_OK;
@@ -206,7 +206,7 @@ void clip_store_abort(void)
     if (s_slot.state == SLOT_PARTIAL) {
         s_slot.state = SLOT_DIRTY;
         /* 只擦写过的部分；dirty_bytes 为 0 表示整槽，所以至少记一个扇区 */
-        s_slot.dirty_bytes = s_write_offset ? s_write_offset : BSP_FLASH_SECTOR_SIZE;
+        s_slot.dirty_bytes = s_write_offset ? s_write_offset : ESP32S3_FLASH_SECTOR_SIZE;
         save_slot();
     }
     unlock();
@@ -243,7 +243,7 @@ clip_commit_result_t clip_store_commit(uint32_t id, uint32_t size, uint32_t crc3
                 }
                 s_tombstones[s_tombstone_count++] = slot_info();
             }
-            esp_err_t ret = bsp_nvs_save(s_nvs, KEY_TOMBSTONES, s_tombstones,
+            esp_err_t ret = esp32s3_nvs_save(s_nvs, KEY_TOMBSTONES, s_tombstones,
                                          s_tombstone_count * sizeof(clip_info_t));
             if (ret == ESP_OK) {
                 s_slot.state = SLOT_DIRTY;
@@ -264,7 +264,7 @@ esp_err_t clip_store_reset(void)
 {
     lock();
     s_tombstone_count = 0;
-    bsp_nvs_erase(s_nvs, KEY_TOMBSTONES);
+    esp32s3_nvs_erase(s_nvs, KEY_TOMBSTONES);
     s_slot = (slot_record_t){.state = SLOT_DIRTY};
     esp_err_t ret = save_slot();
     unlock();

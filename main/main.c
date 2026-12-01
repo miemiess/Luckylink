@@ -3,11 +3,11 @@
  * 功能定义见 Docs/LuckyLink开发规范-v0.2.md。
  *
  * 启动顺序：板级硬件 → Flash 容量检查 → NVS → 业务控制器（内部启动各业务任务）→ 调试控制台。
- * 分层：components/ 只放 BSP（底层驱动 + 通用函数），main/ 是业务层，见 README。
+ * 分层：驱动来自 esp32s3-bsp 库；components/bsp_board 是本板的引脚表和装配；main/ 是业务层。见 README。
  */
 #include "app_config.h"
 #include "app_controller.h"
-#include "bsp_nvs.h"
+#include "esp32s3_nvs.h"
 #include "debug_console.h"
 #include "esp_log.h"
 
@@ -25,14 +25,14 @@ void app_main(void)
              BOARD_HW_NAME);
 
     /* 规范要求启动时核对实际 Flash 容量 */
-    const uint32_t flash_bytes = bsp_power_flash_size();
+    const uint32_t flash_bytes = esp32s3_power_flash_size();
     ESP_LOGI(TAG, "flash size %lu MB", (unsigned long)(flash_bytes >> 20));
     if (flash_bytes != 0 && flash_bytes < BOARD_FLASH_MIN_BYTES) {
         ESP_LOGE(TAG, "flash smaller than the partition layout, refusing to start");
         return;
     }
 
-    ret = bsp_nvs_init();
+    ret = esp32s3_nvs_init();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(ret));
         return;

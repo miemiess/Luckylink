@@ -21,12 +21,12 @@ bool app_battery_critical(void)
 void app_set_play_enabled(bool enabled)
 {
     g_app.play_enabled = enabled;
-    bsp_nvs_set_u8(g_app.nvs, KEY_PLAY_ENABLED, enabled);
+    esp32s3_nvs_set_u8(g_app.nvs, KEY_PLAY_ENABLED, enabled);
 }
 
 void app_load_play_enabled(void)
 {
-    g_app.play_enabled = bsp_nvs_get_u8(g_app.nvs, KEY_PLAY_ENABLED, 1) != 0;
+    g_app.play_enabled = esp32s3_nvs_get_u8(g_app.nvs, KEY_PLAY_ENABLED, 1) != 0;
 }
 
 /* 短按：播放列表第 1 条。播完才从列表删除（防误触） */

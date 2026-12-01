@@ -1,6 +1,6 @@
 #include "event_store.h"
 
-#include "bsp_nvs.h"
+#include "esp32s3_nvs.h"
 #include "bsp_util.h"
 #include "esp_log.h"
 
@@ -17,17 +17,17 @@ static size_t s_count;
 
 static esp_err_t save_queue(void)
 {
-    return bsp_nvs_save(s_nvs, KEY_QUEUE, s_queue, s_count * sizeof(hello_record_t));
+    return esp32s3_nvs_save(s_nvs, KEY_QUEUE, s_queue, s_count * sizeof(hello_record_t));
 }
 
 esp_err_t event_store_init(void)
 {
-    esp_err_t ret = bsp_nvs_open(NVS_NAMESPACE, &s_nvs);
+    esp_err_t ret = esp32s3_nvs_open(NVS_NAMESPACE, &s_nvs);
     if (ret != ESP_OK) return ret;
 
-    s_next_id = bsp_nvs_get_u32(s_nvs, KEY_NEXT_ID, 1);
+    s_next_id = esp32s3_nvs_get_u32(s_nvs, KEY_NEXT_ID, 1);
     size_t size = sizeof(s_queue);
-    ret = bsp_nvs_load(s_nvs, KEY_QUEUE, s_queue, &size);
+    ret = esp32s3_nvs_load(s_nvs, KEY_QUEUE, s_queue, &size);
     s_count = (ret == ESP_OK && size % sizeof(hello_record_t) == 0)
                   ? size / sizeof(hello_record_t)
                   : 0;
@@ -47,7 +47,7 @@ esp_err_t event_store_add(uint32_t uptime_ms, uint32_t battery_mv, hello_record_
         .battery_mv = battery_mv,
     };
     /* 先推进并保存 ID：即使随后掉电，这个 ID 也不会被再次使用 */
-    esp_err_t ret = bsp_nvs_set_u32(s_nvs, KEY_NEXT_ID, s_next_id + 1);
+    esp_err_t ret = esp32s3_nvs_set_u32(s_nvs, KEY_NEXT_ID, s_next_id + 1);
     if (ret != ESP_OK) return ret;
     s_queue[s_count++] = record;
     ret = save_queue();

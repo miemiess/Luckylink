@@ -1,8 +1,8 @@
 #include "inbox_store.h"
 
 #include "app_config.h"
-#include "bsp_nvs.h"
-#include "bsp_partition.h"
+#include "esp32s3_nvs.h"
+#include "esp32s3_partition.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -63,15 +63,15 @@ static void unlock(void)
 
 static esp_err_t save_index(void)
 {
-    esp_err_t ret = bsp_nvs_save(s_nvs, KEY_INDEX, s_records, s_count * sizeof(record_t));
-    if (ret == ESP_OK) ret = bsp_nvs_set_u32(s_nvs, KEY_VERSION, s_version);
+    esp_err_t ret = esp32s3_nvs_save(s_nvs, KEY_INDEX, s_records, s_count * sizeof(record_t));
+    if (ret == ESP_OK) ret = esp32s3_nvs_set_u32(s_nvs, KEY_VERSION, s_version);
     return ret;
 }
 
 static esp_err_t save_tombstones(void)
 {
     if (s_tombstone_count == 0) return ESP_OK;
-    return bsp_nvs_save(s_nvs, KEY_TOMBSTONES, s_tombstones,
+    return esp32s3_nvs_save(s_nvs, KEY_TOMBSTONES, s_tombstones,
                         s_tombstone_count * sizeof(tombstone_t));
 }
 
@@ -197,21 +197,21 @@ esp_err_t inbox_store_init(void)
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) return ESP_ERR_NO_MEM;
 
-    s_partition = bsp_partition_find(APP_INBOX_PARTITION_SUBTYPE, APP_INBOX_PARTITION_LABEL);
+    s_partition = esp32s3_partition_find(APP_INBOX_PARTITION_SUBTYPE, APP_INBOX_PARTITION_LABEL);
     if (!s_partition) return ESP_ERR_NOT_FOUND;
     s_block_total = BSP_MIN(s_partition->size / BLOCK_SIZE, (uint32_t)MAX_BLOCKS);
 
-    esp_err_t ret = bsp_nvs_open(NVS_NAMESPACE, &s_nvs);
+    esp_err_t ret = esp32s3_nvs_open(NVS_NAMESPACE, &s_nvs);
     if (ret != ESP_OK) return ret;
-    s_version = bsp_nvs_get_u32(s_nvs, KEY_VERSION, 0);
-    s_max_id = bsp_nvs_get_u32(s_nvs, KEY_MAX_ID, 0);
-    s_rx_received = bsp_nvs_get_u32(s_nvs, KEY_RX_OFFSET, 0);
+    s_version = esp32s3_nvs_get_u32(s_nvs, KEY_VERSION, 0);
+    s_max_id = esp32s3_nvs_get_u32(s_nvs, KEY_MAX_ID, 0);
+    s_rx_received = esp32s3_nvs_get_u32(s_nvs, KEY_RX_OFFSET, 0);
 
     size_t size = sizeof(s_records);
-    ret = bsp_nvs_load(s_nvs, KEY_INDEX, s_records, &size);
+    ret = esp32s3_nvs_load(s_nvs, KEY_INDEX, s_records, &size);
     s_count = (ret == ESP_OK && size % sizeof(record_t) == 0) ? size / sizeof(record_t) : 0;
     size = sizeof(s_tombstones);
-    ret = bsp_nvs_load(s_nvs, KEY_TOMBSTONES, s_tombstones, &size);
+    ret = esp32s3_nvs_load(s_nvs, KEY_TOMBSTONES, s_tombstones, &size);
     s_tombstone_count = (ret == ESP_OK) ? size / sizeof(tombstone_t) : 0;
 
     /* 旧固件留下的“已播放”留言：按新规则播完即删除 */
@@ -354,8 +354,8 @@ inbox_begin_result_t inbox_store_begin(uint32_t id, uint32_t size, uint32_t crc3
     allocate_blocks(record->blocks, needed);
     s_max_id = id;
     s_rx_received = 0;
-    esp_err_t ret = bsp_nvs_set_u32(s_nvs, KEY_MAX_ID, s_max_id);
-    if (ret == ESP_OK) ret = bsp_nvs_set_u32(s_nvs, KEY_RX_OFFSET, 0);
+    esp_err_t ret = esp32s3_nvs_set_u32(s_nvs, KEY_MAX_ID, s_max_id);
+    if (ret == ESP_OK) ret = esp32s3_nvs_set_u32(s_nvs, KEY_RX_OFFSET, 0);
     if (ret == ESP_OK) ret = save_index();
     if (ret != ESP_OK) result.status = LL_IO_ERROR;
     ESP_LOGI(TAG, "message %lu: %lu bytes in %lu blocks", (unsigned long)id,
@@ -369,7 +369,7 @@ out:
 static esp_err_t ensure_erased(record_t *record, uint32_t block)
 {
     while (record->erased <= block && record->erased < record->block_count) {
-        esp_err_t ret = bsp_partition_erase(s_partition,
+        esp_err_t ret = esp32s3_partition_erase(s_partition,
                                             record->blocks[record->erased] * BLOCK_SIZE,
                                             BLOCK_SIZE);
         if (ret != ESP_OK) return ret;
@@ -418,7 +418,7 @@ esp_err_t inbox_store_set_received(uint32_t id, uint32_t received)
     if (is_receiving(record)) {
         ret = ESP_OK;
         if (received != s_rx_received) {
-            ret = bsp_nvs_set_u32(s_nvs, KEY_RX_OFFSET, received);
+            ret = esp32s3_nvs_set_u32(s_nvs, KEY_RX_OFFSET, received);
             if (ret == ESP_OK) s_rx_received = received;
         }
     }
@@ -585,9 +585,9 @@ esp_err_t inbox_store_reset(void)
     s_max_id = 0;
     s_rx_received = 0;
     s_version++;
-    bsp_nvs_erase(s_nvs, KEY_TOMBSTONES);
-    bsp_nvs_erase(s_nvs, KEY_MAX_ID);
-    bsp_nvs_erase(s_nvs, KEY_RX_OFFSET);
+    esp32s3_nvs_erase(s_nvs, KEY_TOMBSTONES);
+    esp32s3_nvs_erase(s_nvs, KEY_MAX_ID);
+    esp32s3_nvs_erase(s_nvs, KEY_RX_OFFSET);
     esp_err_t ret = save_index();
     unlock();
     return ret;

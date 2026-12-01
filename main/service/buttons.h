@@ -21,8 +21,8 @@
 #include "esp_err.h"
 
 /* buttons_inject() 的按键位 */
-#define BUTTON_HELLO    BSP_BIT(BSP_KEY_HELLO)
-#define BUTTON_VOICE    BSP_BIT(BSP_KEY_VOICE)
+#define BUTTON_HELLO    BSP_BIT(BOARD_KEY_HELLO)
+#define BUTTON_VOICE    BSP_BIT(BOARD_KEY_VOICE)
 
 typedef enum {
     BUTTON_EVT_HELLO_PRESS,

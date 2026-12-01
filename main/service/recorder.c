@@ -8,9 +8,9 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
-/* I2S 每次读取 20 ms：16 位立体声帧，麦克风数据在左声道 */
-#define CHUNK_FRAMES        (BOARD_AUDIO_CHUNK_FRAMES * BOARD_MIC_DECIMATION)
-#define MONO_CHUNK_BYTES    (BOARD_AUDIO_CHUNK_FRAMES * 2)
+/* 每次读取 20 ms 的单声道 PCM16（声道选择、抽取、增益由 ics43434 驱动完成） */
+#define CHUNK_SAMPLES       BOARD_AUDIO_CHUNK_FRAMES
+#define MONO_CHUNK_BYTES    (CHUNK_SAMPLES * 2)
 
 /* 最新的 200 ms 数据先留在内存里不写 Flash：松开事件经过去抖才到达，
  * 到达时可以按截止点丢掉这段里多录的尾部，而不必回头截断已写入的数据 */
@@ -41,7 +41,6 @@ static volatile uint32_t s_elapsed_ms;
 static volatile bool s_busy;        /* 已提交开始命令、本次录音还没结束 */
 static volatile bool s_cancel;      /* 恢复出厂：作废正在录的片段 */
 
-static int16_t s_stereo[CHUNK_FRAMES * 2];
 static uint8_t s_pending[HOLD_BYTES + MONO_CHUNK_BYTES] __attribute__((aligned(4)));
 
 /* ---------------- 录音 ---------------- */
@@ -60,23 +59,21 @@ static bool poll_stop(int64_t *cutoff_us)
     return false;
 }
 
-/* 读一块 I2S 数据，取左声道，按板级配置抽取到 16 kHz 并放大，返回单声道字节数；出错返回 -1 */
+/* 读一块单声道 PCM 到 out，返回字节数；读失败或丢样返回 -1 */
 static int read_mono_chunk(uint8_t *out)
 {
+    ics43434_handle_t mic = bsp_board()->mic;
     size_t got = 0;
-    esp_err_t ret = bsp_i2s_mic_read(s_stereo, sizeof(s_stereo), &got, I2S_READ_TIMEOUT_MS);
+    esp_err_t ret = ics43434_read(mic, (int16_t *)out, CHUNK_SAMPLES, &got, I2S_READ_TIMEOUT_MS);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2S read failed: %s", esp_err_to_name(ret));
         return -1;
     }
-    if (bsp_i2s_mic_overflowed()) {
+    if (ics43434_overflowed(mic)) {
         ESP_LOGE(TAG, "I2S overflow, samples lost");
         return -1;
     }
-    const size_t samples =
-        bsp_pcm_left_to_mono(s_stereo, got / BSP_PCM_STEREO_FRAME_BYTES, BOARD_MIC_DECIMATION,
-                             BOARD_MIC_DIGITAL_GAIN, (int16_t *)out);
-    return (int)(samples * 2);
+    return (int)(got * 2);
 }
 
 static void record_clip(uint32_t clip_id)
@@ -96,7 +93,7 @@ static void record_clip(uint32_t clip_id)
         ESP_LOGE(TAG, "clip_store_begin failed: %s", esp_err_to_name(ret));
         goto done;
     }
-    ret = bsp_i2s_mic_start();
+    ret = ics43434_start(bsp_board()->mic);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2S enable failed: %s", esp_err_to_name(ret));
         goto done;
@@ -159,7 +156,7 @@ static void record_clip(uint32_t clip_id)
     }
 
     /* 停止采集，把截止点之前还没写的数据写完 */
-    bsp_i2s_mic_stop();
+    ics43434_stop(bsp_board()->mic);
     enabled = false;
     s_recording = false;
     const uint32_t keep = target > written ? target - written : 0;
@@ -199,7 +196,7 @@ failed:
     result.reason = LL_STOP_ERROR;
 
 done:
-    if (enabled) bsp_i2s_mic_stop();
+    if (enabled) ics43434_stop(bsp_board()->mic);
     s_recording = false;
     s_elapsed_ms = 0;
     if (result.status != LL_OK) clip_store_abort();
@@ -255,8 +252,7 @@ esp_err_t recorder_init(recorder_callback_t callback)
     s_queue = xQueueCreate(4, sizeof(command_t));
     if (!s_queue) return ESP_ERR_NO_MEM;
 
-    /* I2S 由 bsp_board_audio_init() 初始化 */
-    if (!bsp_i2s_mic_ready()) return ESP_ERR_INVALID_STATE;
+    if (!bsp_board()->mic) return ESP_ERR_INVALID_STATE;     /* 须先 bsp_board_audio_init() */
     if (xTaskCreate(recorder_task, "recorder", APP_TASK_RECORDER_STACK, NULL,
                     APP_TASK_RECORDER_PRIO, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
