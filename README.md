@@ -46,7 +46,7 @@ idf.py -p COMx flash
 idf.py -p COMx monitor --no-reset
 ```
 
-第一次编译时，组件管理器会从私有仓库 esp32s3-bsp 下载驱动组件，本机 git 需要有该仓库的访问权限；
+第一次编译时，组件管理器会从私有仓库 ESP32S3_Luca_BSP 下载驱动组件，本机 git 需要有该仓库的访问权限；
 下载结果记录在 `dependencies.lock`，之后离线也能编译。
 
 监视器要加 `--no-reset`，否则一打开就会复位芯片。端口打不开时进下载模式：按住 BOOT（SW1），
@@ -131,9 +131,9 @@ python tools/luckylink_app.py
 
 ## 工程结构
 
-分三层，按 [esp32s3-bsp](https://github.com/miemiess/esp32s3-bsp)（私有仓库）的组件规范组织：
+分三层，按 [ESP32S3_Luca_BSP](https://github.com/miemiess/ESP32S3_Luca_BSP)（私有仓库）的组件规范组织：
 
-1. **驱动**：来自 esp32s3-bsp 库，按硬件型号命名（`ws2812`、`ics43434`、`max98357a`、`esp32s3_key` 等），
+1. **驱动**：来自 ESP32S3_Luca_BSP 库，按硬件型号命名（`ws2812`、`ics43434`、`max98357a`、`esp32s3_key` 等），
    版本锁定在 [components/bsp_board/idf_component.yml](components/bsp_board/idf_component.yml)，
    编译时由组件管理器下载到 `managed_components/`（不提交），解析结果记在 `dependencies.lock`（提交）；
 2. **板级**：`components/bsp_board` 是本工程唯一的本地组件，只放引脚表和装配；
@@ -143,7 +143,7 @@ python tools/luckylink_app.py
 ```text
 components/
   bsp_board/                产品 PCB 的引脚表 bsp_board_config.h + 装配 bsp_board.c + 库依赖 idf_component.yml
-managed_components/         （编译时自动下载）esp32s3-bsp 的 10 个组件
+managed_components/         （编译时自动下载）ESP32S3_Luca_BSP 的 10 个组件
 main/                       业务层
   main.c                    启动顺序
   app_config.h              固件版本、FreeRTOS 任务表、交互参数（长按时长、配对窗口、分区名等）

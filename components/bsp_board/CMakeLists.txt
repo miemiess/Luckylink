@@ -1,5 +1,5 @@
 # 板级入口：LuckyLink 产品 PCB 的引脚表（include/bsp_board_config.h）和装配（bsp_board.c）。
-# 驱动来自 esp32s3-bsp 库，版本锁定在 idf_component.yml；这里公开依赖它们，
+# 驱动来自 ESP32S3_Luca_BSP 库，版本锁定在 idf_component.yml；这里公开依赖它们，
 # 业务代码只需 PRIV_REQUIRES bsp_board 就能 include 全部驱动头文件
 idf_component_register(SRCS "bsp_board.c"
                        INCLUDE_DIRS "include"

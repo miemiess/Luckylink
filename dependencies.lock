@@ -5,96 +5,96 @@ dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/bsp_common
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/bsp_common
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   esp32s3_adc_battery:
     component_hash: 9f46a0a76aef16aa294207753c48067e5c2fd6382cc1219219c3e2b38634f420
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/esp32s3_adc_battery
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/esp32s3_adc_battery
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   esp32s3_console:
     component_hash: 257313a322297bec2dee2033c01c9dbb28e757287055b2c2b89826074e6645ca
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/esp32s3_console
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/esp32s3_console
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   esp32s3_key:
     component_hash: db0a879ca3869c834569f530776f1c66e0368a3c73c6029dc128916138e76288
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/esp32s3_key
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/esp32s3_key
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   esp32s3_led:
     component_hash: a3a49b4a2a7a18c8374dbcea9bd0c1c1f05177578870d9ebc59474a4acfca990
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/esp32s3_led
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/esp32s3_led
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   esp32s3_power:
     component_hash: a1aedb4a23b47ec81f987dd68fcba2f3d90d079cdf37ce3567ab2a611e62ab37
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/esp32s3_power
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/esp32s3_power
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   esp32s3_storage:
     component_hash: 6383a024da91bb077214da108e811e85b6feffe9985cd00e72fc920d328caefd
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/esp32s3_storage
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/esp32s3_storage
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   ics43434:
     component_hash: b26d3392a29b22feaee3de93cd81b2f03debf6723c14255bfa751b64dc1559fd
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/ics43434
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/ics43434
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   idf:
     source:
       type: idf
@@ -105,24 +105,24 @@ dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/max98357a
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/max98357a
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
   ws2812:
     component_hash: 7f38ac7969eb93d8f8dfbc1fd94277b90d9f511f7ab18f670a59b645b4e2b7d1
     dependencies:
     - name: idf
       version: '>=5.4'
     source:
-      git: https://github.com/miemiess/esp32s3-bsp.git
-      path: components/ws2812
+      git: https://github.com/miemiess/ESP32S3_Luca_BSP.git
+      path: managed_components/ws2812
       type: git
     targets:
     - esp32s3
-    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
+    version: 88b7cfe3acdff72b29a6c1417add0261050d287d
 direct_dependencies:
 - bsp_common
 - esp32s3_adc_battery
@@ -135,6 +135,6 @@ direct_dependencies:
 - idf
 - max98357a
 - ws2812
-manifest_hash: 4214d2ad775da651db0ee6f9796645cbf48b489df76a9393b979c5518001c94b
+manifest_hash: 4c70824fd41ba0ef5019df536ce8626b896e6f04e6e0723485b593d8a8f9726e
 target: esp32s3
 version: 2.0.0

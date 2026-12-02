@@ -3,7 +3,7 @@
  * 功能定义见 Docs/LuckyLink开发规范-v0.2.md。
  *
  * 启动顺序：板级硬件 → Flash 容量检查 → NVS → 业务控制器（内部启动各业务任务）→ 低功耗 → 调试控制台。
- * 分层：驱动来自 esp32s3-bsp 库；components/bsp_board 是本板的引脚表和装配；main/ 是业务层。见 README。
+ * 分层：驱动来自 ESP32S3_Luca_BSP 库；components/bsp_board 是本板的引脚表和装配；main/ 是业务层。见 README。
  */
 #include "app_config.h"
 #include "app_controller.h"

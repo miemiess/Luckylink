@@ -146,7 +146,7 @@ U1 符号的 41 个引脚排列与 ESP32-S3-WROOM-1 / WROOM-1U 系列模组一�
 | RGB | `GPIO47`，RMT 驱动，默认 GRB 顺序，最大亮度 `20/255` |
 | 存储与串口 | `sdkconfig.defaults` 按 4 MB Flash 配置（正式 PCB 实测 4 MB），禁用 PSRAM。主控制台为 USB Serial/JTAG（Type-C），日志和调试命令都走它，UART0 不使用 |
 
-相关文件为 [产品板配置](../components/bsp_board/include/bsp_board_config.h)、[板级装配](../components/bsp_board/bsp_board.c)、[库依赖](../components/bsp_board/idf_component.yml)（驱动来自 esp32s3-bsp：`ics43434`、`max98357a`、`ws2812` 等）、[构建配置](../sdkconfig.defaults)、[调试命令](../main/console/debug_console.c) 和 [产品板指南](产品板指南.md)。
+相关文件为 [产品板配置](../components/bsp_board/include/bsp_board_config.h)、[板级装配](../components/bsp_board/bsp_board.c)、[库依赖](../components/bsp_board/idf_component.yml)（驱动来自 ESP32S3_Luca_BSP：`ics43434`、`max98357a`、`ws2812` 等）、[构建配置](../sdkconfig.defaults)、[调试命令](../main/console/debug_console.c) 和 [产品板指南](产品板指南.md)。
 
 ## 设计评估（非图面内容）
 

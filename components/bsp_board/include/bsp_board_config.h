@@ -1,7 +1,7 @@
 /*
  * 板级配置：LuckyLink 产品 PCB（开发规范第 3 节“硬件与GPIO唯一映射”）。
  * 本工程的引脚和电气参数只在这里定义，业务代码经 bsp_board.h 引用，不得硬编码。
- * 驱动来自 esp32s3-bsp 库（版本见 bsp_board/idf_component.yml），装配在 bsp_board.c。
+ * 驱动来自 ESP32S3_Luca_BSP 库（版本见 bsp_board/idf_component.yml），装配在 bsp_board.c。
  *
  * 新板到手后要核实的项目都标了【待实测】，清单见 Docs/产品板指南.md。
  *

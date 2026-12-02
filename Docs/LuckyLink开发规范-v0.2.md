@@ -118,7 +118,7 @@ LuckyLink/
     sdkconfig.defaults
     partitions.csv
     components/
-      bsp_board/         # 本板引脚表 bsp_board_config.h + 装配；驱动来自 esp32s3-bsp 库（idf_component.yml 锁定版本）
+      bsp_board/         # 本板引脚表 bsp_board_config.h + 装配；驱动来自 ESP32S3_Luca_BSP 库（idf_component.yml 锁定版本）
     main/                # 业务层
       main.c             # 启动顺序
       app_config.h       # 固件版本、FreeRTOS 任务表、交互参数

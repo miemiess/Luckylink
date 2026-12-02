@@ -1,7 +1,7 @@
 /*
  * 板级入口：LuckyLink 产品 PCB。业务代码只 include 这个文件。
  *
- * 驱动都来自 esp32s3-bsp 库（ws2812、ics43434、max98357a、esp32s3_*），本组件只做一件事：
+ * 驱动都来自 ESP32S3_Luca_BSP 库（ws2812、ics43434、max98357a、esp32s3_*），本组件只做一件事：
  * 按 bsp_board_config.h 的引脚创建各设备，之后业务代码用 bsp_board() 拿到句柄，
  * 再直接调用库里的函数，例如 esp32s3_led_set(bsp_board()->rec_led, true)。
  */
