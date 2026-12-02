@@ -1,6 +1,6 @@
 dependencies:
   bsp_common:
-    component_hash: de654482ae830d0be8c785c100bf5d58d517f4f22433cb0d82af0e32c8f7bcba
+    component_hash: 6407a49a1275601f5522e04fe09749726432e57fb635419906f1dc72950828f2
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -10,9 +10,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   esp32s3_adc_battery:
-    component_hash: 6ca5ca11c039b0134e769c304e329252ad37499f23a729a4af0f6e616a5ca085
+    component_hash: 9f46a0a76aef16aa294207753c48067e5c2fd6382cc1219219c3e2b38634f420
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -22,9 +22,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   esp32s3_console:
-    component_hash: 2120494108a1c62738f80b952d65b5886e21d57bdd213e50f8ae8658da591932
+    component_hash: 257313a322297bec2dee2033c01c9dbb28e757287055b2c2b89826074e6645ca
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -34,9 +34,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   esp32s3_key:
-    component_hash: 227bed05bd25c61ced8ad5b73fe333766862dd197cf639bb205b1054d0f470ee
+    component_hash: db0a879ca3869c834569f530776f1c66e0368a3c73c6029dc128916138e76288
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -46,9 +46,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   esp32s3_led:
-    component_hash: 6b5ea77915c9d107edc602d0e8476784908e7d6777c3614fc7c9a906138feab4
+    component_hash: a3a49b4a2a7a18c8374dbcea9bd0c1c1f05177578870d9ebc59474a4acfca990
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -58,9 +58,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   esp32s3_power:
-    component_hash: 9bcfa160bd3d63e5a3ec66edceaffc3c90a4f1ba72926b4df542adb5a07e1d34
+    component_hash: a1aedb4a23b47ec81f987dd68fcba2f3d90d079cdf37ce3567ab2a611e62ab37
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -70,9 +70,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   esp32s3_storage:
-    component_hash: 4bfdd755361eadb1554c9d00a1c5e165a27647210d67afce20b2b8e09ecf61f6
+    component_hash: 6383a024da91bb077214da108e811e85b6feffe9985cd00e72fc920d328caefd
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -82,9 +82,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   ics43434:
-    component_hash: 8394fc054d5ae73e51f51ee085ee09b2fa4397fd10791533af52a907498f8eda
+    component_hash: b26d3392a29b22feaee3de93cd81b2f03debf6723c14255bfa751b64dc1559fd
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -94,13 +94,13 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   idf:
     source:
       type: idf
     version: 5.5.6
   max98357a:
-    component_hash: 7d7f8e135a3f2901afd5f1c40da09ac4167b085a292120250ad892b93f5eee05
+    component_hash: 9e1956ecedbb5e51702081f0ea2b90f4e33ffebe1d387ba22218ea31027af39b
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -110,9 +110,9 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
   ws2812:
-    component_hash: 72e92d45d7ffaf046931794eb939001a315c8a361955ae08ac3ec290e5c5b384
+    component_hash: 7f38ac7969eb93d8f8dfbc1fd94277b90d9f511f7ab18f670a59b645b4e2b7d1
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -122,7 +122,7 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: de9c85aeff6b1dc39f3f50fb3438354baf12c194
+    version: 77dd43eb3122bebd5497c287268a7b46144e0e6f
 direct_dependencies:
 - bsp_common
 - esp32s3_adc_battery
@@ -135,6 +135,6 @@ direct_dependencies:
 - idf
 - max98357a
 - ws2812
-manifest_hash: 0a6645c0b99658ab8b88bbf4d31707af17a24a13285c75538fda2397c14b1440
+manifest_hash: 4214d2ad775da651db0ee6f9796645cbf48b489df76a9393b979c5518001c94b
 target: esp32s3
 version: 2.0.0

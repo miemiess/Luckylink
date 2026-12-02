@@ -30,6 +30,15 @@
  * 恢复出厂后重启而不是睡眠。实现规范 7.2 的睡眠行为时改回 1 */
 #define BOARD_DEEP_SLEEP_ENABLED        0
 
+/* ---------------- 浅睡低功耗（规范第 11 节）----------------
+ * 空闲时 CPU 降到最低频率并自动浅睡，BLE 广播和连接保持（modem sleep），任一按键立即醒来；
+ * 浅睡时录音灯、RGB 数据线和 I2S 引脚保持原电平。板上没有 32.768 kHz 晶振，
+ * BLE 低功耗时钟用主晶振（浅睡时主晶振不断电），sdkconfig 已按此配置。
+ * 【待实测】BLE 连接稳定性、按键唤醒、整板电流。实测前暂不启用（2026-12-02），测试时改 1 */
+#define BOARD_LIGHT_SLEEP_ENABLED       0
+#define BOARD_CPU_FREQ_MAX_MHZ          160     /* 有任务运行时（= CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ） */
+#define BOARD_CPU_FREQ_MIN_MHZ          40      /* 空闲时，= 主晶振频率；用 BLE 时不能更低 */
+
 /* ---------------- 红色录音灯 LED3（经 R3）----------------
  * 【待实测】规范说明原图 LED 颜色须用实物核实。 */
 #define BOARD_PIN_REC_LED               48

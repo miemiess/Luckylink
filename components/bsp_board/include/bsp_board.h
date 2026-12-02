@@ -47,8 +47,15 @@ esp_err_t bsp_board_battery_init(void);
 /* 各设备的句柄 */
 const bsp_board_t *bsp_board(void);
 
-/* 本次启动是否由按键从深度睡眠唤醒 */
+/* 本次启动是否由按键从深度睡眠唤醒（之后的浅睡不影响结果） */
 bool bsp_board_woken_by_key(void);
+
+/* 低功耗：空闲时动态降频并自动浅睡（BLE 保持），任一按键立即唤醒；浅睡时灯和 I2S 引脚保持原电平。
+ * 在 bsp_board_init() 之后调用。板级配置关闭了浅睡时返回 ESP_ERR_NOT_SUPPORTED（一直全速运行）。
+ * 只有所有任务都阻塞 ≥ CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP 个节拍时才会真的浅睡，
+ * 业务里周期很短的轮询会让芯片保持醒着（只剩降频的收益），见 esp32s3_power.h。
+ * 需要“这段时间别睡”时用 esp32s3_power_lock_*()。 */
+esp_err_t bsp_board_low_power_init(void);
 
 /* 关灯、等按键松开（最多 5 秒），然后进入深度睡眠，任一按键唤醒。不返回 */
 void bsp_board_deep_sleep(const char *reason) __attribute__((noreturn));

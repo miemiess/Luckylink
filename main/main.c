@@ -2,7 +2,7 @@
  * LuckyLink 挂坠固件（产品 PCB）。编译烧录和实测见 Docs/产品板指南.md，
  * 功能定义见 Docs/LuckyLink开发规范-v0.2.md。
  *
- * 启动顺序：板级硬件 → Flash 容量检查 → NVS → 业务控制器（内部启动各业务任务）→ 调试控制台。
+ * 启动顺序：板级硬件 → Flash 容量检查 → NVS → 业务控制器（内部启动各业务任务）→ 低功耗 → 调试控制台。
  * 分层：驱动来自 esp32s3-bsp 库；components/bsp_board 是本板的引脚表和装配；main/ 是业务层。见 README。
  */
 #include "app_config.h"
@@ -42,6 +42,14 @@ void app_main(void)
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "controller start failed: %s", esp_err_to_name(ret));
         return;
+    }
+
+    /* 低功耗（规范第 11 节）：空闲自动浅睡，按键唤醒。失败只影响续航，不影响功能 */
+    ret = bsp_board_low_power_init();
+    if (ret == ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGI(TAG, "light sleep disabled by board config");
+    } else if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "light sleep not enabled: %s", esp_err_to_name(ret));
     }
 
 #if BOARD_DEBUG_CONSOLE

@@ -7,12 +7,25 @@
  *   麦克风          ICS-43434 @ I2S0 RX，L/R 接地（左声道）
  *   功放            MAX98357A @ I2S1 TX，SD_MODE 直连 3.3 V（不能关断）
  *   电池电压        ADC1_CH0 @ GPIO1，1:2 分压
+ *   浅睡            空闲自动浅睡，按键 GPIO 低电平唤醒；输出引脚浅睡时不隔离
  */
 #include "bsp_board.h"
 
 #include "esp_log.h"
+#include "sdkconfig.h"
 
 #define KEY_RELEASE_WAIT_MS     5000
+
+#if BOARD_LIGHT_SLEEP_ENABLED && !(CONFIG_PM_ENABLE && CONFIG_FREERTOS_USE_TICKLESS_IDLE && \
+                                   CONFIG_BT_CTRL_MODEM_SLEEP && CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP)
+#error "BOARD_LIGHT_SLEEP_ENABLED needs PM / tickless idle / BT modem sleep with main XTAL (see sdkconfig.defaults)"
+#endif
+
+/* 浅睡时要保持电平的输出引脚：WS2812 数据线悬空可能被误认成数据，I2S 时钟线保持规范要求的低电平 */
+#define LIGHT_SLEEP_KEEP_PINS   ((1ULL << BOARD_PIN_REC_LED) | (1ULL << BOARD_PIN_RGB) |       \
+                                 (1ULL << BOARD_PIN_MIC_WS) | (1ULL << BOARD_PIN_MIC_BCLK) |   \
+                                 (1ULL << BOARD_PIN_SPK_DIN) | (1ULL << BOARD_PIN_SPK_BCLK) |  \
+                                 (1ULL << BOARD_PIN_SPK_WS))
 
 static const char *TAG = "bsp_board";
 
@@ -117,6 +130,27 @@ esp_err_t bsp_board_battery_init(void)
 bool bsp_board_woken_by_key(void)
 {
     return esp32s3_power_wake_cause() == ESP32S3_WAKE_PIN;
+}
+
+esp_err_t bsp_board_low_power_init(void)
+{
+#if BOARD_LIGHT_SLEEP_ENABLED
+    if (!s_board.keys) return ESP_ERR_INVALID_STATE;        /* 先 bsp_board_init() */
+    esp_err_t ret = esp32s3_power_light_sleep_keep_pins(LIGHT_SLEEP_KEEP_PINS);
+    if (ret == ESP_OK) {
+        ret = esp32s3_power_light_sleep_wake_pins(esp32s3_key_gpio_mask(s_board.keys),
+                                                  BOARD_BTN_ACTIVE_LEVEL == 0);
+    }
+    if (ret != ESP_OK) return ret;
+    const esp32s3_power_pm_config_t pm = {
+        .max_freq_mhz = BOARD_CPU_FREQ_MAX_MHZ,
+        .min_freq_mhz = BOARD_CPU_FREQ_MIN_MHZ,
+        .light_sleep = true,
+    };
+    return esp32s3_power_pm_configure(&pm);
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
 }
 
 void bsp_board_deep_sleep(const char *reason)
