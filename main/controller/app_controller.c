@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app_priv.h"
+#include "bsp_board.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -25,6 +26,9 @@ typedef enum {
     APP_EVT_CONTROL,
     APP_EVT_RECORDER,
     APP_EVT_PLAYER,
+    APP_EVT_OTA,
+    APP_EVT_TEST_REPORT,
+    APP_EVT_TEST_INPUT,
     APP_EVT_RX_WAKE,        /* 收到下行数据包：只为尽快唤醒控制器 */
     APP_EVT_FACTORY_RESET,
     APP_EVT_DEBUG_TONE,
@@ -42,6 +46,11 @@ typedef struct {
         uint8_t frame[LL_FRAME_LEN];
         recorder_event_t recorder;
         player_finished_t player;
+        bsp_ota_status_t ota;
+        hw_test_report_t test_report;
+        struct {
+            uint32_t pressed, changed, edges;
+        } test_input;
         uint32_t value;
     };
 } app_event_t;
@@ -109,6 +118,9 @@ static void handle_button(button_event_t event, int64_t time_us)
     };
     ESP_LOGI(TAG, "%s", names[event]);
 
+    /* 生产测试模式：按键只由测试上报（TEST_INPUT），不触发任何业务 */
+    if (app_test_active()) return;
+
     /* 未绑定（配对广播态）时没有主人，问候和录音都没人收：按键只用于唤醒和恢复出厂 */
     ble_link_state_t link;
     ble_service_get_state(&link);
@@ -137,6 +149,8 @@ static void handle_link_changed(void)
     indicators_set_pairing(link.pairing_remaining_s > 0);
     /* 每个新连接都先经过“未授权”阶段，所以这里也覆盖了重连时的会话复位 */
     if (!link.authorized) {
+        app_test_link_lost();
+        app_ota_abort_if_active();
         app_session_reset();
         app_media_link_lost();
     }
@@ -154,6 +168,7 @@ static void sleep_until_key(const char *reason)
 
 static void do_factory_reset(void)
 {
+    app_ota_abort_if_active();
     app_media_reset();
     event_store_clear();
     clip_store_reset();
@@ -211,6 +226,13 @@ static void update_snapshot(void)
     snapshot.family_hello = g_app.family.id != 0;
     snapshot.family_hello_lit = app_family_lit();
     snapshot.family_hello_s = g_app.family.pending_s;
+    bsp_ota_status_t ota_st;
+    bsp_ota_get_status(&ota_st);
+    snapshot.ota_session = ota_st.session_id;
+    snapshot.ota_written = ota_st.written_bytes;
+    snapshot.ota_total = ota_st.total_bytes;
+    snapshot.ota_percent = ota_st.percent;
+    snapshot.ota_pending_verify = ota_st.pending_verify;
     memcpy(snapshot.message, g_app.message, sizeof(snapshot.message));
 
     xSemaphoreTake(s_snapshot_lock, portMAX_DELAY);
@@ -228,6 +250,12 @@ static void dispatch(const app_event_t *event)
     case APP_EVT_CONTROL:       app_handle_control(event->frame); break;
     case APP_EVT_RECORDER:      app_handle_recorder(&event->recorder); break;
     case APP_EVT_PLAYER:        app_handle_player(&event->player); break;
+    case APP_EVT_OTA:           app_ota_handle_bsp_event(&event->ota); break;
+    case APP_EVT_TEST_REPORT:   app_test_handle_report(&event->test_report); break;
+    case APP_EVT_TEST_INPUT:
+        app_test_handle_input(event->test_input.pressed, event->test_input.changed,
+                              event->test_input.edges);
+        break;
     case APP_EVT_RX_WAKE:       break;      /* 下面的 app_rx_service() 会处理数据包 */
     case APP_EVT_FACTORY_RESET: do_factory_reset(); break;
     case APP_EVT_DEBUG_TONE:    app_debug_add_tone(event->value); break;
@@ -256,7 +284,13 @@ static void controller_task(void *arg)
         app_family_result_service();
         app_playlist_service();
         app_outbox_pump();
+        app_ota_service();
         app_upload_service();
+        /* 录音、上传、播放、OTA 刷写期间的电池读数是带载电压，不参与分级，结束后补测（规范第 11 节） */
+        battery_set_load(BATTERY_LOAD_AUDIO,
+                         g_app.state == LL_STATE_RECORDING || g_app.state == LL_STATE_FINALIZING ||
+                             g_app.state == LL_STATE_UPLOADING || g_app.state == LL_STATE_OTA ||
+                             player_active());
 
         const TickType_t now = xTaskGetTickCount();
         if (now - last_second >= pdMS_TO_TICKS(1000)) {
@@ -264,6 +298,8 @@ static void controller_task(void *arg)
             ble_service_tick();
             pairing_timeout_service();
             app_family_tick();
+            app_ota_tick();
+            app_test_tick();
             handle_link_changed();      /* 兜底：链路事件丢了也能在 1 秒内同步 */
         }
         if (now - last_snapshot >= pdMS_TO_TICKS(SNAPSHOT_PERIOD_MS)) {
@@ -320,6 +356,27 @@ static void on_player(const player_finished_t *finished)
     if (!post(&event, 200)) ESP_LOGE(TAG, "queue full, player event lost");
 }
 
+static void on_test_report(const hw_test_report_t *report)
+{
+    app_event_t event = {.type = APP_EVT_TEST_REPORT, .test_report = *report};
+    if (!post(&event, 200)) ESP_LOGE(TAG, "queue full, test report lost");
+}
+
+static void on_test_input(uint32_t pressed, uint32_t changed, uint32_t edges)
+{
+    app_event_t event = {
+        .type = APP_EVT_TEST_INPUT,
+        .test_input = {.pressed = pressed, .changed = changed, .edges = edges},
+    };
+    if (!post(&event, 50)) ESP_LOGW(TAG, "queue full, test key event lost");
+}
+
+static void on_ota_event(const bsp_ota_status_t *ota_status)
+{
+    app_event_t event = {.type = APP_EVT_OTA, .ota = *ota_status};
+    if (!post(&event, 50)) ESP_LOGW(TAG, "queue full, OTA progress event dropped");
+}
+
 /* ---------------- 启动 ---------------- */
 
 esp_err_t app_controller_start(void)
@@ -367,7 +424,23 @@ esp_err_t app_controller_start(void)
         indicators_notify_fault();
     }
 
-    /* 4. BLE */
+    /* 生产测试层：平时阻塞，只在 TEST_MODE 后工作；失败不影响业务 */
+    const hw_test_callbacks_t test_callbacks = {
+        .on_report = on_test_report,
+        .on_input = on_test_input,
+    };
+    if (hw_test_init(&test_callbacks) != ESP_OK) ESP_LOGW(TAG, "production test unavailable");
+
+    /* 4. BLE 与官方 BLE OTA 服务（0x8018，复用同一加密鉴权连接） */
+    const bsp_ota_config_t ota_cfg = {
+        .writer_task_stack = APP_TASK_OTA_STACK,
+        .writer_task_prio = APP_TASK_OTA_PRIO,
+        .is_authorized = ble_service_is_conn_authorized,
+        .on_event = on_ota_event,
+    };
+    ret = bsp_ota_init(&ota_cfg);
+    if (ret != ESP_OK) return ret;
+
     const ble_service_callbacks_t callbacks = {
         .on_link_changed = on_link_changed,
         .on_control = on_control,

@@ -8,14 +8,20 @@
  *   app_media.c       录音、播放、下行接收、上行上传
  *   app_family.c      家人问候（APP_HELLO）的提示、计时和结果回报
  *   app_debug.c       调试命令（测试留言、打印收件箱）
+ *   app_test.c        生产测试模式（TEST_MODE / TEST_RUN / TEST_STOP）
  */
 #pragma once
 
 #include "app_config.h"
 #include "app_controller.h"
 #include "audio_transfer.h"
-#include "esp32s3_nvs.h"
+#include "bsp_board.h"
+#include "bsp_crc32.h"
+#include "bsp_time.h"
+#include "bsp_util.h"
 #include "buttons.h"
+#include "esp32s3_nvs.h"
+#include "hw_test.h"
 #include "event_store.h"
 #include "inbox_store.h"
 #include "indicators.h"
@@ -72,6 +78,12 @@ typedef struct {
     app_family_result_t family_results[APP_FAMILY_RESULTS_MAX];
     size_t family_result_count;
     app_retry_t family_retry;
+
+    /* BLE OTA 与重启调度 */
+    bool ota_lock_held;
+    bool ota_reboot_pending;
+    bool ota_rollback_pending;
+    uint32_t ota_reboot_at_ms;
 } app_ctx_t;
 
 extern app_ctx_t g_app;
@@ -142,3 +154,26 @@ void app_family_result_service(void);
 /* ---------------- app_debug.c ---------------- */
 void app_debug_add_tone(uint32_t duration_ms);
 void app_debug_list_inbox(void);
+
+/* ---------------- app_test.c ---------------- */
+bool app_test_active(void);
+bool app_test_blocks(uint8_t opcode);       /* 测试模式下该命令要回 BUSY */
+ll_status_t app_test_cmd_mode(const ll_control_t *c);
+ll_status_t app_test_cmd_run(const ll_control_t *c);
+ll_status_t app_test_cmd_stop(void);
+void app_test_handle_report(const hw_test_report_t *report);
+void app_test_handle_input(uint32_t pressed, uint32_t changed, uint32_t edges);
+void app_test_link_lost(void);
+void app_test_tick(void);
+
+/* ---------------- app_ota.c ---------------- */
+ll_status_t app_ota_map_err(bsp_ota_err_t err);
+void app_ota_send_progress(const bsp_ota_status_t *st);
+void app_ota_handle_bsp_event(const bsp_ota_status_t *st);
+ll_status_t app_ota_cmd_begin(const ll_control_t *c);
+ll_status_t app_ota_cmd_commit(const ll_control_t *c);
+ll_status_t app_ota_cmd_abort(const ll_control_t *c);
+ll_status_t app_ota_cmd_confirm(const ll_control_t *c);
+void app_ota_abort_if_active(void);
+void app_ota_service(void);
+void app_ota_tick(void);

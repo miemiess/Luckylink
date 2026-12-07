@@ -97,6 +97,12 @@ uint32_t ll_status_bits(const ll_status_fields_t *f)
            ((uint32_t)f->family_hello << 23) | ((uint32_t)f->queued << 24);
 }
 
+uint32_t ll_ota_progress_bits(uint8_t percent, ll_ota_phase_t phase, uint16_t next_sector)
+{
+    return ((uint32_t)percent & 0xFFu) | (((uint32_t)phase & 0xFFu) << 8) |
+           ((uint32_t)next_sector << 16);
+}
+
 /* 编码一个 CONTROL 帧并与样例比较，再解码回来比较字段 */
 static bool check_control(const ll_control_t *expect, const uint8_t sample[LL_FRAME_LEN])
 {
@@ -266,5 +272,27 @@ bool ll_protocol_selftest(void)
         ll_audio_max_data(512) != 236 || ll_audio_max_data(24) != 12) {
         return false;
     }
+
+    /* OTA 控制与进度帧样例 */
+    static const uint8_t ota_begin[LL_FRAME_LEN] = {
+        0x02, 0x60, 0x0c, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x0a, 0x00, 0x26, 0x39, 0xf4, 0xcb, 0x01, 0x00, 0x00, 0x00,
+    };
+    const ll_control_t c_ota_begin = {
+        .version = 2, .opcode = LL_OP_OTA_BEGIN, .tx_id = 12, .object_id = 100,
+        .arg0 = 655360, .arg1 = 0xCBF43926, .arg2 = LL_OTA_FLAG_STRICT_VER,
+    };
+    if (!check_control(&c_ota_begin, ota_begin)) return false;
+
+    static const uint8_t ota_progress[LL_FRAME_LEN] = {
+        0x02, 0x91, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x64, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x32, 0x02, 0x50, 0x00,
+    };
+    const ll_event_t e_ota_prog = {
+        .type = LL_EVT_OTA_PROGRESS, .sequence = 10, .object_id = 100, .arg0 = 327680,
+        .arg1 = ll_ota_progress_bits(50, LL_OTA_PHASE_RECEIVING, 80),
+    };
+    if (!check_event(&e_ota_prog, ota_progress)) return false;
+
     return true;
 }

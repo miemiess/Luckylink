@@ -50,7 +50,20 @@ typedef enum {
     LL_OP_MSG_MOVE      = 0x46,
     /* 诊断 */
     LL_OP_RGB_TEST      = 0x50,     /* arg0 = 1 彩虹 / 0 停止；arg1 = 一圈毫秒数，0 为默认 */
+    /* 生产测试（Docs/生产测试.md）：测试模式下业务暂停，按 TEST_RUN 逐项测试硬件 */
+    LL_OP_TEST_MODE     = 0x51,     /* obj=UNIX 时间（记结果用，可 0）；arg0=1 进入 / 0 退出 / 2 退出并恢复出厂；
+                                     * 退出时 arg1=结果 0 不记录 / 1 通过 / 2 不通过，arg2=不通过项位图 */
+    LL_OP_TEST_RUN      = 0x52,     /* obj=测试项 ll_test_item_t；arg0..arg2=参数（见各项说明） */
+    LL_OP_TEST_STOP     = 0x53,     /* 中止当前测试项，灯灭、声停 */
+    /* BLE OTA 固件升级管控（数据通道复用官方 0x8018 服务） */
+    LL_OP_OTA_BEGIN     = 0x60,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=flags */
+    LL_OP_OTA_COMMIT    = 0x61,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=reboot_ms */
+    LL_OP_OTA_ABORT     = 0x62,     /* obj=ota_id (或 0 取消任意进行中升级) */
+    LL_OP_OTA_CONFIRM   = 0x63,     /* obj=0, arg0=1 确认新固件取消回滚 / 0 立即回退旧槽位 */
 } ll_opcode_t;
+
+/* OTA_BEGIN 的 arg2 标志位（未定义位须为 0） */
+#define LL_OTA_FLAG_STRICT_VER  0x01u   /* 1 = 拒绝刷入与当前固件版本号完全相同的镜像 */
 
 /* EVENT 类型（设备 -> APP） */
 typedef enum {
@@ -71,6 +84,10 @@ typedef enum {
     LL_EVT_APP_HELLO_RESULT  = 0x8E,
     LL_EVT_ERROR             = 0x8F,
     LL_EVT_FACTORY_RESET     = 0x90,    /* 挂坠已恢复出厂，随后断开并睡眠；参数全为 0 */
+    LL_EVT_OTA_PROGRESS      = 0x91,    /* obj=ota_id, arg0=written_bytes, arg1=ll_ota_progress_bits */
+    LL_EVT_TEST_REPORT       = 0x92,    /* 测试结果：obj=ll_test_report_obj()，arg0/arg1=该字段的两个值 */
+    LL_EVT_TEST_INPUT        = 0x93,    /* 测试模式下按键变化：obj=按下位图 ll_test_key_bit，arg0=变化位，
+                                         * arg1=两次上报之间的原始电平跳变次数（抖动参考） */
 } ll_event_type_t;
 
 /* 扫描响应里的厂商数据（APP 不连接就能判断挂坠是否已绑定）：
@@ -110,6 +127,7 @@ typedef enum {
     LL_STATE_CLIP_PENDING = 4,
     LL_STATE_UPLOADING = 5,
     LL_STATE_FAULT = 6,
+    LL_STATE_OTA = 7,           /* 正在进行 BLE OTA 升级 */
 } ll_main_state_t;
 
 /* 录音停止原因（RECORD_STOPPED.arg1） */
@@ -151,7 +169,64 @@ typedef enum {
     LL_MODULE_INBOX = 6,
     LL_MODULE_RX_TRANSFER = 7,
     LL_MODULE_PLAYER = 8,
+    LL_MODULE_OTA = 9,
 } ll_module_t;
+
+/* OTA 阶段（LL_EVT_OTA_PROGRESS.arg1 的 bits8..15） */
+typedef enum {
+    LL_OTA_PHASE_IDLE = 0,
+    LL_OTA_PHASE_READY = 1,
+    LL_OTA_PHASE_RECEIVING = 2,
+    LL_OTA_PHASE_VERIFYING = 3,
+    LL_OTA_PHASE_COMMITTED = 4,
+    LL_OTA_PHASE_ABORTED = 5,
+    LL_OTA_PHASE_ERROR = 6,
+    LL_OTA_PHASE_CONFIRMED = 7,
+} ll_ota_phase_t;
+
+/* 生产测试项（TEST_RUN.object_id）。每项回一组 TEST_REPORT，字段号从 0 起，最后一帧带结束标志。
+ * TEST_REPORT.status：OK 执行完成（是否合格由 APP 按门限判断）；UNSUPPORTED 未开启或不支持；
+ * IO_ERROR 硬件读写失败；CRC_MISMATCH 数据校验不一致；TIMEOUT 被 TEST_STOP 中止。
+ * 有符号值按 32 位补码传输；dB 值 ×100。 */
+typedef enum {
+    LL_TEST_SYS_INFO   = 1,     /* f0 Flash 字节, 芯片版本 | 核数<<16；f1 复位原因, 运行毫秒；
+                                 * f2 空闲堆, 最小空闲堆；f3 上次测试结果, 不通过位图；f4 上次测试时间, 0 */
+    LL_TEST_PARTITIONS = 2,     /* f0 Flash 字节, 标志(bit0 待确认 bit1 可回滚)；f1 运行槽地址, 大小；
+                                 * f2 目标槽地址, 大小；f3 clips 大小, inbox 大小 */
+    LL_TEST_NVS        = 3,     /* f0 不一致字节数, 耗时 us */
+    LL_TEST_FLASH      = 4,     /* clips 分区末尾录音用不到的扇区擦写读校验。f0 偏移, 不一致字节数；
+                                 * f1 擦除 us, 写入 us；f2 读取 us, 0 */
+    LL_TEST_RSSI       = 5,     /* f0 连接 RSSI dBm, 0 */
+    LL_TEST_REC_LED    = 6,     /* arg0 0 灭 / 1 亮 / 2 演示（亮 2 s、灭 0.5 s、闪 3 次）。f0 模式, 0 */
+    LL_TEST_RGB        = 7,     /* arg0 0xRRGGBB，arg1 保持毫秒（0 一直保持到下一条）。f0 颜色, 毫秒 */
+    LL_TEST_MIC        = 8,     /* arg0 采样毫秒 200..5000。f0 RMS dBFS, 峰值；f1 直流, 削顶样本数；
+                                 * f2 零值样本数, 总样本数；f3 100 ms 窗口最大 RMS dBFS, 溢出 */
+    LL_TEST_TONE       = 9,     /* arg0 频率 100..7000 Hz，arg1 毫秒 100..5000，arg2 音量 0..100（0 板级默认）。
+                                 * f0 频率, 毫秒 */
+    LL_TEST_LOOPBACK   = 10,    /* 喇叭→麦克风。arg0 频率（0 为 1000），arg1 每段毫秒（0 为 1000）。
+                                 * f0 静音时该频率 dBFS, 放音时 dBFS；f1 静音 RMS dBFS, 放音 RMS dBFS */
+    LL_TEST_BATTERY    = 11,    /* f0 原始 mV, 校准后 mV；f1 增益×10000, 偏移 mV；f2 已校准, 电量等级 */
+    LL_TEST_BAT_CAL    = 12,    /* arg0 万用表实测 mV。字段同 BATTERY */
+    LL_TEST_BAT_LOAD   = 13,    /* arg0 放音毫秒（0 为 2000）。f0 空载 mV, 带载 mV */
+    LL_TEST_ITEM_MAX   = 13,
+} ll_test_item_t;
+
+#define LL_TEST_REPORT_FINAL    0x80000000u
+/* TEST_REPORT.object_id：bits0..7 测试项，bits8..15 字段号，bit31 本项最后一帧 */
+static inline uint32_t ll_test_report_obj(uint8_t item, uint8_t field, bool final)
+{
+    return item | ((uint32_t)field << 8) | (final ? LL_TEST_REPORT_FINAL : 0);
+}
+
+/* TEST_INPUT 的按键位 */
+#define LL_TEST_KEY_HELLO       0x01u   /* 按键1（SW5） */
+#define LL_TEST_KEY_VOICE       0x02u   /* 按键2（SW4） */
+#define LL_TEST_KEY_BOOT        0x04u   /* BOOT（SW1） */
+
+/* TEST_MODE.arg0 */
+#define LL_TEST_MODE_EXIT       0
+#define LL_TEST_MODE_ENTER      1
+#define LL_TEST_MODE_EXIT_RESET 2       /* 退出并恢复出厂（生产测试结束，交给用户绑定） */
 
 typedef struct {
     uint8_t version;
@@ -210,6 +285,9 @@ bool ll_audio_header_decode(const uint8_t *data, size_t len, uint32_t *object_id
 
 /* 组装 STATUS.arg1 位域 */
 uint32_t ll_status_bits(const ll_status_fields_t *fields);
+
+/* 组装 LL_EVT_OTA_PROGRESS.arg1 位域：bits0..7=百分比(0..100)，bits8..15=阶段，bits16..31=下一扇区号 */
+uint32_t ll_ota_progress_bits(uint8_t percent, ll_ota_phase_t phase, uint16_t next_sector);
 
 /* 音频和留言的 CRC 统一用 CRC32/ISO-HDLC：bsp_crc32()（bsp_crc32.h） */
 

@@ -1,8 +1,15 @@
-# LuckyLink 分区表：按产品的 4MB Flash、无 OTA 布局（开发规范 6.3）。
-# 正式 PCB 实测 Flash 为 4MB。
+# LuckyLink 分区表：按产品的 4MB Flash 均衡双 OTA 布局（含回滚保护）。
+# 全部应用分区按 64KiB 对齐，数据分区按 4KiB 扇区对齐，总计精确 0x400000 (4MB)：
+#   - nvs (24KiB) / phy_init (4KiB) 保持原偏移不变，升级不丢失绑定与业务索引；
+#   - otadata (8KiB) 记录当前活动槽位与 PENDING_VERIFY 回滚状态；
+#   - ota_0 / ota_1 各 1MiB，支持双槽乒乓升级与掉电/崩溃自动回滚；
+#   - clips 960KiB (983,040B > 960,000B)，仍完整容纳 30 秒上行录音；
+#   - inbox 960KiB (15 个 64KiB 块 = 983,040B)，仍支持单条最长 30 秒留言。
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
 phy_init, data, phy,     0xf000,   0x1000
-factory,  app,  factory, 0x10000,  0x180000
-clips,    data, 0x40,    0x190000, 0x100000
-inbox,    data, 0x41,    0x290000, 0x160000
+otadata,  data, ota,     0x10000,  0x2000
+ota_0,    app,  ota_0,   0x20000,  0x100000
+ota_1,    app,  ota_1,   0x120000, 0x100000
+clips,    data, 0x40,    0x220000, 0xf0000
+inbox,    data, 0x41,    0x310000, 0xf0000

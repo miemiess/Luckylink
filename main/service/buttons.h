@@ -17,12 +17,11 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "app_config.h"
 #include "esp_err.h"
 
-/* buttons_inject() 的按键位 */
-#define BUTTON_HELLO    BSP_BIT(BOARD_KEY_HELLO)
-#define BUTTON_VOICE    BSP_BIT(BOARD_KEY_VOICE)
+/* buttons_inject() 的按键位（与 bsp_board.h 的 BOARD_KEY_* 位序一致，buttons.c 里有编译期检查） */
+#define BUTTON_HELLO    (1u << 0)
+#define BUTTON_VOICE    (1u << 1)
 
 typedef enum {
     BUTTON_EVT_HELLO_PRESS,

@@ -19,7 +19,10 @@ idf_component_register(
          "controller/app_debug.c"
          "controller/app_family.c"
          "controller/app_media.c"
+         "controller/app_ota.c"
          "controller/app_session.c"
+         "controller/app_test.c"
          "console/debug_console.c"
-    INCLUDE_DIRS "." "protocol" "storage" "service" "transfer" "controller" "console"
+         "test/hw_test.c"
+    INCLUDE_DIRS "." "protocol" "storage" "service" "transfer" "controller" "console" "test"
     PRIV_REQUIRES bsp_board bt)

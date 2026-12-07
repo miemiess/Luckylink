@@ -38,6 +38,12 @@ typedef struct {
     bool family_hello;          /* 有待确认的家人问候 */
     bool family_hello_lit;      /* 黄灯正在呼吸（不在暂停期） */
     uint32_t family_hello_s;    /* 已等待确认的秒数 */
+    /* OTA 升级 */
+    uint32_t ota_session;       /* 当前或最近一次 OTA 会话 ID */
+    uint32_t ota_written;
+    uint32_t ota_total;
+    uint8_t ota_percent;
+    bool ota_pending_verify;    /* 当前运行固件是否待自检确认 */
     char message[40];           /* 最近一条提示 */
 } app_snapshot_t;
 

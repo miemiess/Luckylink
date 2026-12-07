@@ -7,6 +7,7 @@
  */
 #include "app_config.h"
 #include "app_controller.h"
+#include "bsp_board.h"
 #include "esp32s3_nvs.h"
 #include "debug_console.h"
 #include "esp_log.h"
@@ -19,28 +20,43 @@ void app_main(void)
     esp_err_t ret = bsp_board_init();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "board init failed: %s", esp_err_to_name(ret));
+        bsp_ota_boot_guard_fail("board init failed");
         return;
     }
     ESP_LOGI(TAG, "board %s: key1=hello  key2 short=play / hold=record  both 8s=factory reset",
              BOARD_HW_NAME);
 
-    /* 规范要求启动时核对实际 Flash 容量 */
-    const uint32_t flash_bytes = esp32s3_power_flash_size();
-    ESP_LOGI(TAG, "flash size %lu MB", (unsigned long)(flash_bytes >> 20));
-    if (flash_bytes != 0 && flash_bytes < BOARD_FLASH_MIN_BYTES) {
-        ESP_LOGE(TAG, "flash smaller than the partition layout, refusing to start");
+    /* 分区表保护程序：核对物理 Flash 容量、分区对齐与无重叠、业务数据区与双 OTA 槽安全隔离 */
+    static const bsp_ota_protected_data_t protected_data[] = {
+        {.label = APP_CLIP_PARTITION_LABEL,
+         .subtype = APP_CLIP_PARTITION_SUBTYPE,
+         .min_bytes = APP_CLIP_PARTITION_MIN_BYTES},
+        {.label = APP_INBOX_PARTITION_LABEL,
+         .subtype = APP_INBOX_PARTITION_SUBTYPE,
+         .min_bytes = APP_INBOX_PARTITION_MIN_BYTES},
+    };
+    bsp_ota_diag_t ota_diag;
+    ret = bsp_board_verify_partitions(protected_data, BSP_ARRAY_SIZE(protected_data), &ota_diag);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "partition protection check failed (%s), refusing to start",
+                 esp_err_to_name(ret));
         return;
     }
+    ESP_LOGI(TAG, "flash %lu MB, running '%s' (pending_verify=%d), next OTA '%s'",
+             (unsigned long)(ota_diag.flash_bytes >> 20), ota_diag.running_label,
+             ota_diag.pending_verify, ota_diag.target_label);
 
     ret = esp32s3_nvs_init();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(ret));
+        bsp_ota_boot_guard_fail("NVS init failed");
         return;
     }
 
     ret = app_controller_start();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "controller start failed: %s", esp_err_to_name(ret));
+        bsp_ota_boot_guard_fail("controller start failed");
         return;
     }
 

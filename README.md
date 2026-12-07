@@ -52,8 +52,10 @@ idf.py -p COMx monitor --no-reset
 监视器要加 `--no-reset`，否则一打开就会复位芯片。端口打不开时进下载模式：按住 BOOT（SW1），
 按一下 RESET（SW2），再松开 SW1。更多说明见 [产品板指南](Docs/产品板指南.md) 第 2 节。
 
-分区表见 [partitions.csv](partitions.csv)：应用 1.5MiB、录音分区 1MiB、收件箱 1.375MiB（约 45 秒留言），
-合计在 4MB 以内，没有 OTA。第一次上电会擦除整个录音分区，大约需要几秒，期间长按录音会被拒绝（BUSY）。
+分区表见 [partitions.csv](partitions.csv)：按 4MB Flash 均衡双 OTA 布局（`otadata` 8KiB、`ota_0` 1MiB、`ota_1` 1MiB、
+录音分区 `clips` 960KiB 仍满 30 秒、收件箱 `inbox` 960KiB 15 块仍支持单条 30 秒留言），开启 Bootloader 自动回滚保护。
+OTA 分区表保护机制与 APP 通讯协议详见 [Docs/LuckyLink_BLE_OTA_Spec.md](Docs/LuckyLink_BLE_OTA_Spec.md)。
+第一次上电会擦除整个录音分区，大约需要几秒，期间长按录音会被拒绝（BUSY）。
 
 ## 电脑端"APP"
 
@@ -84,6 +86,9 @@ python tools/luckylink_app.py
 | `--rainbow on/off/毫秒` | RGB 灯彩虹色循环测试（RGB_TEST 0x50）：`on` 一圈 3 秒，或给一圈的毫秒数 500..60000，`off` 停止 |
 | `--move ID 位置` | 把留言移到播放列表第几位（从 1 开始，带列表版本号，可重复） |
 | `--delete ID` / `--clear-list` | 删除某条留言 / 清空播放列表 |
+| `--ota 固件.bin` | 通过 BLE OTA 升级挂坠固件（如 `build/luckylink.bin`），重启后自动重连并发送 `OTA_CONFIRM` |
+| `--ota-strict-ver` | 配合 `--ota`：拒绝刷入与当前运行版本号相同的镜像 |
+| `--ota-confirm` / `--ota-rollback` | 显式确认新 OTA 固件有效 / 请求回退到上一有效 OTA 槽位 |
 | `--unpair` | 删除电脑上保存的配对信息（设备恢复出厂后需要） |
 | `--duration 秒` | 运行指定时长后退出 |
 | `--selftest` | 只用规范第 13 节的报文样例自检编解码 |
@@ -126,6 +131,7 @@ python tools/luckylink_app.py
 | `fh 300` | 待确认的家人问候计时快进 300 秒（`fh 43200` 直接触发 12 小时超时） |
 | `factory` | 模拟两键同时按住 8 秒（恢复出厂） |
 | `status` | 打印当前状态 |
+| `ota` / `ota confirm` / `ota rollback` | 查看双 OTA 分区与回滚状态 / 确认当前固件有效 / 手动回退旧槽位 |
 | `rainbow [毫秒]` / `rainbow off` | RGB 灯彩虹色循环 / 停止（与 APP 的 RGB_TEST 命令相同） |
 | `reset` | 直接恢复出厂：清空问候、录音、留言和绑定 |
 
@@ -143,7 +149,8 @@ python tools/luckylink_app.py
 ```text
 components/
   bsp_board/                产品 PCB 的引脚表 bsp_board_config.h + 装配 bsp_board.c + 库依赖 idf_component.yml
-managed_components/         （编译时自动下载）ESP32S3_Luca_BSP 的 10 个组件
+  bsp_ota/                  OTA 板级支持：分区表完整性保护、回滚守卫、官方 espressif/ble_ota^0.1.18 (0x8018) 异步刷写
+managed_components/         （编译时自动下载）ESP32S3_Luca_BSP 驱动组件 + espressif/ble_ota 及其依赖
 main/                       业务层
   main.c                    启动顺序
   app_config.h              固件版本、FreeRTOS 任务表、交互参数（长按时长、配对窗口、分区名等）
@@ -169,6 +176,7 @@ Docs/                       开发规范、APP 接口指南、原理图说明、
 | `recorder` | 7（擦除时降为 1） | I2S 采集写录音槽；后台擦除录音槽 |
 | `player` | 7 | 从收件箱读 PCM 写 I2S |
 | `buttons` | 6 | 10 ms 定周期扫描、去抖、短按/长按/组合键识别 |
+| `ota_writer` | 4 | BLE OTA 扇区首包镜像头校验、后台异步增量擦写 Flash 并发送扇区 ACK |
 | `indicators` | 3 | 50 ms 定周期刷新录音灯和 RGB 灯效 |
 | `battery` | 2 | 30 s 采样一次电池电压并分级 |
 | `console` | 2 | 串口调试命令（`BOARD_DEBUG_CONSOLE = 1` 时） |

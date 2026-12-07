@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include "bsp_board_config.h"
 #include "bsp_common.h"
+#include "bsp_ota.h"
 #include "esp32s3_adc_battery.h"
 #include "esp32s3_key.h"
 #include "esp32s3_led.h"
@@ -28,15 +29,21 @@ typedef enum {
 
 typedef struct {
     esp32s3_key_handle_t keys;
+    esp32s3_key_handle_t boot_key;          /* BOOT（SW1），只用于生产测试；不可用时为 NULL */
     esp32s3_led_handle_t rec_led;           /* 红色录音灯 */
     ws2812_handle_t rgb;                    /* 中央 RGB 灯；不可用时为 NULL */
     ics43434_handle_t mic;                  /* bsp_board_audio_init() 成功后有效 */
     max98357a_handle_t speaker;             /* 同上 */
     esp32s3_adc_battery_handle_t battery;   /* bsp_board_battery_init() 成功后有效 */
+    esp32s3_power_lock_handle_t ota_lock;   /* OTA 期间阻止自动浅睡的唤醒锁 */
 } bsp_board_t;
 
 /* 按键、录音灯、RGB 灯。第一件事是让录音灯熄灭；RGB 不可用只告警 */
 esp_err_t bsp_board_init(void);
+
+/* 板级 Flash 容量与双 OTA 分区表完整性审计；若新 OTA 固件自检不过则自动回滚旧版本 */
+esp_err_t bsp_board_verify_partitions(const bsp_ota_protected_data_t *data_parts, size_t count,
+                                      bsp_ota_diag_t *out);
 
 /* 麦克风（I2S0 RX）和功放（I2S1 TX） */
 esp_err_t bsp_board_audio_init(void);

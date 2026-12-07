@@ -74,3 +74,12 @@ void ble_service_tick(void);
 
 /* 删除所有者和全部绑定并断开连接（恢复出厂 / 调试） */
 void ble_service_unbind(void);
+
+/* 指定连接句柄是否为当前已加密且通过所有者鉴权的连接（供 OTA GATT 服务鉴权回调使用） */
+bool ble_service_is_conn_authorized(uint16_t conn_handle);
+
+/* 当前连接的 RSSI（dBm）。没有连接返回 ESP_ERR_INVALID_STATE */
+esp_err_t ble_service_conn_rssi(int8_t *rssi);
+
+/* NimBLE Host 是否已完成同步并启动广播（供升级后回滚自检判断蓝牙栈健康状态） */
+bool ble_service_host_synced(void);

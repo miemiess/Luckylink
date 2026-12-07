@@ -137,6 +137,10 @@ void app_voice_short(void)
         return;
     }
     if (g_app.state == LL_STATE_RECORDING || g_app.state == LL_STATE_FINALIZING) return;
+    if (g_app.state == LL_STATE_OTA) {
+        app_refuse(LL_BUSY, 0, LL_MODULE_OTA, "Play refused (OTA)");
+        return;
+    }
     if (!g_app.play_enabled) {
         if (g_app.audio_ok) player_ding();      /* 短按播放关闭：只响一声 */
         app_set_message("Short-press play is OFF");

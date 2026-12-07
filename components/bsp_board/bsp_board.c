@@ -56,6 +56,16 @@ esp_err_t bsp_board_init(void)
     ret = esp32s3_key_new(&key_config, &s_board.keys);
     if (ret != ESP_OK) return ret;
 
+    /* BOOT 键单独一组：不进业务按键位图，也不进浅睡唤醒引脚（esp32s3_key_gpio_mask(keys)） */
+    static const esp32s3_key_pin_t boot_key = {
+        .gpio = BOARD_PIN_BTN_BOOT, .active_level = 0, .internal_pull = false,
+    };
+    const esp32s3_key_config_t boot_config = {.keys = &boot_key, .count = 1};
+    if (esp32s3_key_new(&boot_config, &s_board.boot_key) != ESP_OK) {
+        ESP_LOGW(TAG, "BOOT key unavailable");
+        s_board.boot_key = NULL;
+    }
+
     const ws2812_config_t rgb = {
         .gpio = BOARD_PIN_RGB,
         .led_count = 1,
@@ -68,7 +78,26 @@ esp_err_t bsp_board_init(void)
         ESP_LOGW(TAG, "WS2812 unavailable: %s", esp_err_to_name(ret));
         s_board.rgb = NULL;
     }
+    if (esp32s3_power_lock_new("ota", &s_board.ota_lock) != ESP_OK) {
+        s_board.ota_lock = NULL;
+    }
     return ESP_OK;
+}
+
+esp_err_t bsp_board_verify_partitions(const bsp_ota_protected_data_t *data_parts, size_t count,
+                                      bsp_ota_diag_t *out)
+{
+    const bsp_ota_partition_rules_t rules = {
+        .min_flash_bytes = BOARD_FLASH_MIN_BYTES,
+        .min_app_bytes = BOARD_OTA_MIN_APP_BYTES,
+        .data_partitions = data_parts,
+        .data_partition_count = count,
+    };
+    const esp_err_t ret = bsp_ota_verify_partitions(&rules, out);
+    if (ret != ESP_OK) {
+        bsp_ota_boot_guard_fail("partition table check failed");
+    }
+    return ret;
 }
 
 esp_err_t bsp_board_audio_init(void)

@@ -15,6 +15,7 @@
 #define BOARD_HW_NAME                   "luckylink-pcb-v1"     /* 写入 INFO 特征 */
 #define BOARD_DEBUG_CONSOLE             1       /* Type-C（USB Serial/JTAG）调试命令；量产前改 0 */
 #define BOARD_FLASH_MIN_BYTES           (4 * 1024 * 1024)       /* 分区表按 4MB 布局 */
+#define BOARD_OTA_MIN_APP_BYTES         (1024 * 1024)           /* 双 OTA 应用槽各 1MB */
 
 /* ---------------- 按键（低有效，内部上拉）----------------
  * 按键1=SW5/GPIO17、按键2=SW4/GPIO18 是规范的首版逻辑映射，
@@ -22,6 +23,9 @@
 #define BOARD_PIN_BTN_HELLO             17      /* 按键1：打招呼 */
 #define BOARD_PIN_BTN_VOICE             18      /* 按键2：短按播放、长按录音 */
 #define BOARD_BTN_ACTIVE_LEVEL          0
+/* BOOT 键 SW1（GPIO0，外部 R7 10k 上拉，按下接地）：启动绑带脚，不是产品按键，
+ * 只给生产测试读电平；不参与业务按键和睡眠唤醒 */
+#define BOARD_PIN_BTN_BOOT              0
 
 /* ---------------- 深度睡眠唤醒（规范 7.2）----------------
  * 两个按键都在 RTC GPIO 上，用 EXT1 任一为低唤醒。BOOT（GPIO0）不是产品按键，不用于唤醒。 */

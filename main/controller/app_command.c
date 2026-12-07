@@ -20,6 +20,8 @@ typedef enum {
     FOLLOW_RX_START,
     FOLLOW_MSG_STORED,
     FOLLOW_PLAYLIST,
+    FOLLOW_OTA_PROGRESS,
+    FOLLOW_OTA_CONFIRMED,
 } follow_up_t;
 
 typedef struct {
@@ -161,6 +163,7 @@ static ll_status_t cmd_rgb_test(const ll_control_t *c)
 /* 握手完成后的业务命令 */
 static ll_status_t dispatch(const ll_control_t *c, follow_t *follow)
 {
+    if (app_test_blocks(c->opcode)) return LL_BUSY;     /* 生产测试独占硬件 */
     switch (c->opcode) {
     case LL_OP_GET_STATUS:
         follow->type = FOLLOW_STATUS;
@@ -210,6 +213,33 @@ static ll_status_t dispatch(const ll_control_t *c, follow_t *follow)
 
     case LL_OP_RGB_TEST:
         return cmd_rgb_test(c);
+    case LL_OP_TEST_MODE:
+        return app_test_cmd_mode(c);
+    case LL_OP_TEST_RUN:
+        return app_test_cmd_run(c);
+    case LL_OP_TEST_STOP:
+        return app_test_cmd_stop();
+
+    case LL_OP_OTA_BEGIN: {
+        const ll_status_t st = app_ota_cmd_begin(c);
+        if (st == LL_OK) follow->type = FOLLOW_OTA_PROGRESS;
+        return st;
+    }
+    case LL_OP_OTA_COMMIT: {
+        const ll_status_t st = app_ota_cmd_commit(c);
+        if (st == LL_OK) follow->type = FOLLOW_OTA_PROGRESS;
+        return st;
+    }
+    case LL_OP_OTA_ABORT: {
+        const ll_status_t st = app_ota_cmd_abort(c);
+        if (st == LL_OK) follow->type = FOLLOW_OTA_PROGRESS;
+        return st;
+    }
+    case LL_OP_OTA_CONFIRM: {
+        const ll_status_t st = app_ota_cmd_confirm(c);
+        if (st == LL_OK && c->arg0 == 1) follow->type = FOLLOW_OTA_CONFIRMED;
+        return st;
+    }
     default:
         return LL_UNSUPPORTED;
     }
@@ -242,6 +272,16 @@ static void send_follow_up(const ll_control_t *c, const follow_t *follow)
         break;
     case FOLLOW_PLAYLIST:
         app_send_playlist();
+        break;
+    case FOLLOW_OTA_PROGRESS: {
+        bsp_ota_status_t st;
+        bsp_ota_get_status(&st);
+        app_ota_send_progress(&st);
+        break;
+    }
+    case FOLLOW_OTA_CONFIRMED:
+        app_send_event(LL_EVT_OTA_PROGRESS, LL_OK, 0, 0,
+                       ll_ota_progress_bits(100, LL_OTA_PHASE_CONFIRMED, 0));
         break;
     default:
         break;

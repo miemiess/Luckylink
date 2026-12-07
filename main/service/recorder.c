@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "app_config.h"
+#include "bsp_board.h"
 #include "clip_store.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"

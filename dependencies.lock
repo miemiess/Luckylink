@@ -83,6 +83,73 @@ dependencies:
     targets:
     - esp32s3
     version: 88b7cfe3acdff72b29a6c1417add0261050d287d
+  espressif/ble_ota:
+    component_hash: 1efe966fe7562c92b857b8901af0f292913d2948fe4d2f144439ee89ec3c3d8c
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/cjson
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: idf_version >=6.0
+      version: 1.*
+    - name: espressif/esp_encrypted_img
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^2.0.1
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32c3
+    - esp32h2
+    - esp32s3
+    - esp32c2
+    - esp32c6
+    version: 0.1.18
+  espressif/cmake_utilities:
+    component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.1'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 0.5.3
+  espressif/esp_encrypted_img:
+    component_hash: 72e3e6223cf19e07381d50e786e2022d90a10e4ab62e300d2895a2c16dd3e570
+    dependencies:
+    - name: espressif/esp_secure_cert_mgr
+      registry_url: https://components.espressif.com
+      require: private
+      rules:
+      - if: idf_version >= 5.3
+      version: '>=2.5.1'
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 2.7.2
+  espressif/esp_secure_cert_mgr:
+    component_hash: 0b83e150f48d6839f0a0a8753850be55a51cc298cfca7658f21d355d5f41dd67
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 2.9.3
   ics43434:
     component_hash: b26d3392a29b22feaee3de93cd81b2f03debf6723c14255bfa751b64dc1559fd
     dependencies:
@@ -131,10 +198,11 @@ direct_dependencies:
 - esp32s3_led
 - esp32s3_power
 - esp32s3_storage
+- espressif/ble_ota
 - ics43434
 - idf
 - max98357a
 - ws2812
-manifest_hash: 4c70824fd41ba0ef5019df536ce8626b896e6f04e6e0723485b593d8a8f9726e
+manifest_hash: f39e0f65e3bb6cc93d5bef4642ea8744c5bd4e5f7396d48ae63bce704db696ea
 target: esp32s3
 version: 2.0.0

@@ -3,5 +3,6 @@
 # 业务代码只需 PRIV_REQUIRES bsp_board 就能 include 全部驱动头文件
 idf_component_register(SRCS "bsp_board.c"
                        INCLUDE_DIRS "include"
-                       REQUIRES bsp_common esp32s3_key esp32s3_led esp32s3_adc_battery esp32s3_power
-                                esp32s3_storage esp32s3_console ws2812 ics43434 max98357a)
+                       REQUIRES bsp_common bsp_ota esp32s3_key esp32s3_led esp32s3_adc_battery
+                                esp32s3_power esp32s3_storage esp32s3_console ws2812 ics43434
+                                max98357a)

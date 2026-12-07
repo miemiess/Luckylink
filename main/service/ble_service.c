@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "bsp_board.h"
 #include "esp32s3_nvs.h"
 #include "bsp_time.h"
 #include "esp_log.h"
@@ -44,6 +45,7 @@ static uint8_t s_device_id[BLE_SERVICE_DEVICE_ID_LEN];
 static nvs_handle_t s_nvs;
 
 static uint8_t s_own_addr_type;
+static volatile bool s_host_synced;
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static volatile bool s_authorized;
 static volatile bool s_event_subscribed;
@@ -121,16 +123,23 @@ static int info_access(uint16_t conn_handle, uint16_t attr_handle,
     for (int i = 0; i < BLE_SERVICE_DEVICE_ID_LEN; ++i) {
         snprintf(&id_hex[i * 2], 3, "%02x", s_device_id[i]);
     }
-    char json[400];
+    bsp_ota_diag_t ota_diag;
+    bsp_ota_get_diag(&ota_diag);
+    char json[512];
     const int len = snprintf(
         json, sizeof(json),
         "{\"protocol\":%d,\"device_id\":\"%s\",\"fw\":\"%s\",\"hw\":\"%s\","
         "\"audio\":{\"codec\":%d,\"rate\":%d,\"channels\":1,\"bits\":16,\"max_ms\":%d},"
         "\"charging\":\"unknown\",\"rx_audio\":true,"
-        "\"inbox\":{\"capacity_bytes\":%lu,\"max_msgs\":%d,\"max_ms\":%d}}",
+        "\"inbox\":{\"capacity_bytes\":%lu,\"max_msgs\":%d,\"max_ms\":%d},"
+        "\"ota\":{\"service\":\"0x8018\",\"max_bytes\":%lu,\"sector_bytes\":%u,"
+        "\"running\":\"%s\",\"pending_verify\":%s,\"can_rollback\":%s}}",
         LL_PROTOCOL_VERSION, id_hex, s_info.fw_version, s_info.hw_name, LL_AUDIO_CODEC_PCM16,
         LL_AUDIO_SAMPLE_RATE, LL_AUDIO_MAX_MS, (unsigned long)s_info.inbox_capacity,
-        (int)s_info.inbox_max_msgs, LL_AUDIO_MAX_MS);
+        (int)s_info.inbox_max_msgs, LL_AUDIO_MAX_MS, (unsigned long)ota_diag.target_size,
+        (unsigned)BSP_OTA_SECTOR_SIZE, ota_diag.running_label,
+        ota_diag.pending_verify ? "true" : "false",
+        ota_diag.rollback_possible ? "true" : "false");
     if (len <= 0 || len >= (int)sizeof(json)) return BLE_ATT_ERR_UNLIKELY;
     return os_mbuf_append(ctxt->om, json, (uint16_t)len) == 0 ? 0
                                                               : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -300,6 +309,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "disconnected, reason %d", event->disconnect.reason);
+        bsp_ota_on_gap_disconnect(event->disconnect.conn.conn_handle);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_authorized = false;
         s_event_subscribed = false;
@@ -330,6 +340,13 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         return BLE_GAP_REPEAT_PAIRING_RETRY;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
+        if (bsp_ota_on_gap_subscribe(event->subscribe.conn_handle, event->subscribe.attr_handle,
+                                     event->subscribe.cur_notify ||
+                                         event->subscribe.cur_indicate)) {
+            ESP_LOGI(TAG, "OTA GATT subscription attr=%u en=%d", event->subscribe.attr_handle,
+                     event->subscribe.cur_notify || event->subscribe.cur_indicate);
+            break;
+        }
         if (event->subscribe.attr_handle == s_event_handle) {
             s_event_subscribed = event->subscribe.cur_notify;
         } else if (event->subscribe.attr_handle == s_audio_handle) {
@@ -364,6 +381,7 @@ static void on_sync(void)
         ESP_LOGE(TAG, "no usable address: %d", rc);
         return;
     }
+    s_host_synced = true;
     start_advertising();
     ESP_LOGI(TAG, "advertising as %s", s_name);
 }
@@ -436,6 +454,7 @@ esp_err_t ble_service_init(const ble_service_callbacks_t *callbacks,
     ble_svc_gatt_init();
     int rc = ble_gatts_count_cfg(s_services);
     if (rc == 0) rc = ble_gatts_add_svcs(s_services);
+    if (rc == 0 && bsp_ota_register_gatt() != ESP_OK) rc = -1;
     if (rc == 0) rc = ble_svc_gap_device_name_set(s_name);
     if (rc != 0) {
         ESP_LOGE(TAG, "GATT setup failed: %d", rc);
@@ -521,4 +540,21 @@ void ble_service_unbind(void)
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
     ESP_LOGI(TAG, "owner and bonds removed");
+}
+
+esp_err_t ble_service_conn_rssi(int8_t *rssi)
+{
+    const uint16_t conn = s_conn;
+    if (conn == BLE_HS_CONN_HANDLE_NONE) return ESP_ERR_INVALID_STATE;
+    return ble_gap_conn_rssi(conn, rssi) == 0 ? ESP_OK : ESP_FAIL;
+}
+
+bool ble_service_is_conn_authorized(uint16_t conn_handle)
+{
+    return conn_handle != BLE_HS_CONN_HANDLE_NONE && conn_handle == s_conn && s_authorized;
+}
+
+bool ble_service_host_synced(void)
+{
+    return s_host_synced;
 }

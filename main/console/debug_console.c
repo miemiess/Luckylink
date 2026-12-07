@@ -4,6 +4,9 @@
 #include <string.h>
 #include "app_config.h"
 #include "app_controller.h"
+#include "bsp_board.h"
+#include "bsp_time.h"
+#include "bsp_util.h"
 #include "buttons.h"
 #include "esp32s3_console.h"
 #include "esp_log.h"
@@ -103,6 +106,39 @@ static int cmd_status(int argc, char **argv)
     return 0;
 }
 
+static int cmd_bat(int argc, char **argv)
+{
+    /* bat：即时测一次；bat cal <万用表 mV>：校准；bat reset：清除校准 */
+    if (!battery_available()) {
+        ESP_LOGW(TAG, "battery reading disabled or unavailable (BOARD_BAT_ENABLED)");
+        return 1;
+    }
+    battery_reading_t r;
+    esp_err_t ret;
+    if (argc > 2 && strcmp(argv[1], "cal") == 0) {
+        const long ref = strtol(argv[2], NULL, 10);
+        if (ref <= 0 || ref > UINT16_MAX) return 1;
+        ret = battery_calibrate((uint16_t)ref, &r);
+    } else if (argc == 2 && strcmp(argv[1], "reset") == 0) {
+        ret = battery_calibration_reset();
+        if (ret == ESP_OK) ret = battery_measure(&r);
+    } else if (argc == 1) {
+        ret = battery_measure(&r);
+    } else {
+        return 1;
+    }
+    if (ret != ESP_OK) ESP_LOGW(TAG, "bat: %s", esp_err_to_name(ret));
+
+    battery_status_t s;
+    battery_get(&s);
+    ESP_LOGI(TAG,
+             "bat now: raw=%umV cal=%umV (gain %ld/10000 offset %dmV calibrated=%d loaded=%d) | "
+             "status: mv=%u load_mv=%u level=%d loaded=%d",
+             r.raw_mv, r.mv, (long)r.gain_e4, r.offset_mv, r.calibrated, r.loaded, s.mv,
+             s.load_mv, s.level, s.loaded);
+    return ret == ESP_OK ? 0 : 1;
+}
+
 static int cmd_rainbow(int argc, char **argv)
 {
     /* rainbow [一圈毫秒数] / rainbow off：与 APP 的 RGB_TEST 命令相同 */
@@ -121,6 +157,34 @@ static int cmd_reset(int argc, char **argv)
     return 0;
 }
 
+static int cmd_ota(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "confirm") == 0) {
+        const esp_err_t ret = bsp_ota_confirm_app();
+        ESP_LOGI(TAG, "ota confirm -> %s", esp_err_to_name(ret));
+        return ret == ESP_OK ? 0 : 1;
+    }
+    if (argc > 1 && strcmp(argv[1], "rollback") == 0) {
+        const esp_err_t ret = bsp_ota_rollback_now();
+        ESP_LOGW(TAG, "ota rollback -> %s", esp_err_to_name(ret));
+        return ret == ESP_OK ? 0 : 1;
+    }
+    bsp_ota_diag_t diag;
+    bsp_ota_status_t st;
+    bsp_ota_get_diag(&diag);
+    bsp_ota_get_status(&st);
+    ESP_LOGI(TAG,
+             "running='%s'@0x%lx(%luKB) target='%s'@0x%lx(%luKB) pending_verify=%d "
+             "can_rollback=%d last_invalid='%s' session=%lu phase=%d %u%% (%lu/%lu)",
+             diag.running_label, (unsigned long)diag.running_addr,
+             (unsigned long)(diag.running_size >> 10), diag.target_label,
+             (unsigned long)diag.target_addr, (unsigned long)(diag.target_size >> 10),
+             diag.pending_verify, diag.rollback_possible, diag.last_invalid_label,
+             (unsigned long)st.session_id, st.phase, st.percent,
+             (unsigned long)st.written_bytes, (unsigned long)st.total_bytes);
+    return 0;
+}
+
 static const esp32s3_console_cmd_t s_commands[] = {
     {"hello", "press key1 once", cmd_hello},
     {"short", "short-press key2 (play / stop)", cmd_short},
@@ -132,6 +196,8 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"fh", "fh <s>: fast-forward family hello timer", cmd_fh},
     {"inbox", "print the playlist", cmd_inbox},
     {"status", "print controller state", cmd_status},
+    {"bat", "bat | bat cal <meter mV> | bat reset: battery voltage", cmd_bat},
+    {"ota", "ota [confirm | rollback]: OTA partition & rollback status", cmd_ota},
     {"rainbow", "rainbow [ms] | rainbow off: RGB test", cmd_rainbow},
     {"reset", "factory reset now", cmd_reset},
 };

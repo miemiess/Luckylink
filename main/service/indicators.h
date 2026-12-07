@@ -3,6 +3,7 @@
  *
  * 效果与优先级（由高到低）：
  *   0 RGB 测试       彩虹色循环（APP 的 RGB_TEST 命令或调试命令打开），盖过下面全部效果
+ *     生产测试模式   只显示测试指定的颜色，盖过下面全部业务效果
  *   1 故障/拒绝      RGB 红色闪烁 3 次
  *   2 录音           红色小灯（录音灯）常亮，RGB 熄灭
  *   3 播放留言       RGB 白色常亮
@@ -28,6 +29,7 @@ esp_err_t indicators_init(void);
 
 void indicators_set_recording(bool on);
 void indicators_set_playing(bool on);
+void indicators_set_ota(bool on);
 void indicators_set_unplayed(bool on);
 void indicators_set_low_battery(bool on);
 void indicators_set_connected(bool on);
@@ -46,3 +48,9 @@ void indicators_stop_family_hello(void);
 #define INDICATORS_RAINBOW_MIN_MS       500
 #define INDICATORS_RAINBOW_MAX_MS       60000
 void indicators_set_rainbow(bool on, uint32_t period_ms);
+
+/* 生产测试：打开后 RGB 只显示 indicators_test_rgb() 的颜色（彩虹测试仍然优先），
+ * 录音灯只由 indicators_test_rec_led() 控制；关闭时两灯熄灭，恢复业务灯效 */
+void indicators_set_test(bool on);
+void indicators_test_rgb(uint8_t r, uint8_t g, uint8_t b);
+void indicators_test_rec_led(bool on);

@@ -1,6 +1,7 @@
 #include "indicators.h"
 
 #include "app_config.h"
+#include "bsp_board.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -20,6 +21,7 @@
 
 static volatile bool s_recording;
 static volatile bool s_playing;
+static volatile bool s_ota;
 static volatile bool s_unplayed;
 static volatile bool s_low_battery;
 static volatile bool s_connected;
@@ -27,6 +29,8 @@ static volatile bool s_pairing;
 static volatile bool s_family_hello;
 static volatile bool s_rainbow;
 static volatile uint32_t s_rainbow_period_ms = INDICATORS_RAINBOW_DEFAULT_MS;
+static volatile bool s_test;
+static volatile uint32_t s_test_rgb;     /* 0xRRGGBB */
 
 /* 一次性效果：记录开始时刻（32 位毫秒，读写是原子的）和是否仍在进行 */
 typedef struct {
@@ -66,6 +70,11 @@ static void indicators_task(void *arg)
         const bool success = effect_age(&s_success, now, SUCCESS_MS) >= 0;
         if (s_rainbow) {
             bsp_color_rainbow(now, s_rainbow_period_ms, &r, &g, &b);
+        } else if (s_test) {
+            const uint32_t rgb = s_test_rgb;
+            r = (uint8_t)(rgb >> 16);
+            g = (uint8_t)(rgb >> 8);
+            b = (uint8_t)rgb;
         } else if (fault_age >= 0) {
             if (bsp_color_blink((uint32_t)fault_age, FAULT_BLINK_MS)) r = 255;
         } else if (s_recording) {
@@ -74,6 +83,11 @@ static void indicators_task(void *arg)
             r = g = b = PLAYING_LEVEL;
         } else if (success) {
             g = 255;
+        } else if (s_ota) {
+            /* OTA 固件升级中：青色呼吸 */
+            const uint8_t level = BREATH(now);
+            g = (uint8_t)(level * 180 / 255);
+            b = level;
         } else if (s_family_hello) {
             const uint8_t level = BREATH(now);
             r = level;
@@ -108,12 +122,17 @@ esp_err_t indicators_init(void)
 void indicators_set_recording(bool on)
 {
     s_recording = on;
-    esp32s3_led_set(bsp_board()->rec_led, on);      /* 录音灯不等下一个节拍，立即生效 */
+    if (!s_test) esp32s3_led_set(bsp_board()->rec_led, on);  /* 录音灯不等下一个节拍，立即生效 */
 }
 
 void indicators_set_playing(bool on)
 {
     s_playing = on;
+}
+
+void indicators_set_ota(bool on)
+{
+    s_ota = on;
 }
 
 void indicators_set_unplayed(bool on)
@@ -163,3 +182,19 @@ void indicators_set_rainbow(bool on, uint32_t period_ms)
     s_rainbow = on;
 }
 
+void indicators_set_test(bool on)
+{
+    s_test_rgb = 0;
+    s_test = on;
+    esp32s3_led_set(bsp_board()->rec_led, on ? false : s_recording);
+}
+
+void indicators_test_rgb(uint8_t r, uint8_t g, uint8_t b)
+{
+    s_test_rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+}
+
+void indicators_test_rec_led(bool on)
+{
+    if (s_test) esp32s3_led_set(bsp_board()->rec_led, on);
+}

@@ -3,6 +3,7 @@
 #include <math.h>
 #include <string.h>
 #include "app_config.h"
+#include "bsp_board.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"

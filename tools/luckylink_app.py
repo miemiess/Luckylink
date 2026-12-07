@@ -32,6 +32,17 @@ AUDIO_UUID = "b7e10003-6c75-4c6b-9a21-4c75636b794c"
 INFO_UUID = "b7e10004-6c75-4c6b-9a21-4c75636b794c"
 RX_AUDIO_UUID = "b7e10005-6c75-4c6b-9a21-4c75636b794c"
 
+# 官方 espressif/ble_ota 0x8018 服务与特征 UUID
+OTA_SERVICE_UUID = "00008018-0000-1000-8000-00805f9b34fb"
+OTA_RECV_FW_UUID = "00008020-0000-1000-8000-00805f9b34fb"
+OTA_BAR_UUID = "00008021-0000-1000-8000-00805f9b34fb"
+OTA_COMMAND_UUID = "00008022-0000-1000-8000-00805f9b34fb"
+OTA_SECTOR_SIZE = 4096
+OTA_CMD_START = 0x0001
+OTA_CMD_STOP = 0x0002
+OTA_CMD_ACK = 0x0003
+OTA_FLAG_STRICT_VER = 0x01
+
 PROTOCOL_VERSION = 2
 FRAME_LEN = 20
 SAMPLE_RATE = 16000
@@ -55,6 +66,10 @@ OP_MSG_DELETE = 0x44
 OP_SET_PLAY_MODE = 0x45
 OP_MSG_MOVE = 0x46
 OP_RGB_TEST = 0x50
+OP_OTA_BEGIN = 0x60
+OP_OTA_COMMIT = 0x61
+OP_OTA_ABORT = 0x62
+OP_OTA_CONFIRM = 0x63
 
 EVT_COMMAND_RESULT = 0x80
 EVT_STATUS = 0x81
@@ -73,6 +88,7 @@ EVT_PLAYLIST = 0x8D
 EVT_APP_HELLO_RESULT = 0x8E
 EVT_ERROR = 0x8F
 EVT_FACTORY_RESET = 0x90
+EVT_OTA_PROGRESS = 0x91
 
 # 扫描响应厂商数据：公司 ID 0xFFFF、格式版本 1、标志（bit0 已绑定）、device_id 前 8 字节
 ADV_COMPANY_ID = 0xFFFF
@@ -84,7 +100,8 @@ STATUS_NAMES = [
     "NOT_FOUND", "BAD_OFFSET", "CRC_MISMATCH", "IO_ERROR", "TOO_SHORT", "LOW_BATTERY",
     "UNSUPPORTED", "NOT_READY", "TIMEOUT", "STALE_LIST",
 ]
-STATE_NAMES = ["BOOT", "IDLE", "RECORDING", "FINALIZING", "CLIP_PENDING", "UPLOADING", "FAULT"]
+STATE_NAMES = ["BOOT", "IDLE", "RECORDING", "FINALIZING", "CLIP_PENDING", "UPLOADING", "FAULT", "OTA"]
+OTA_PHASE_NAMES = ["IDLE", "READY", "RECEIVING", "VERIFYING", "COMMITTED", "ABORTED", "ERROR", "CONFIRMED"]
 BATTERY_NAMES = ["未知", "正常", "低", "严重低"]
 STOP_REASONS = ["松开按键", "录满 30 秒", "出错"]
 PLAY_END_REASONS = ["播完（已从列表删除）", "短按停止（保留）", "长按录音打断（保留）", "出错（保留）",
@@ -123,6 +140,43 @@ def decode_audio(data: bytes):
 def crc32(data: bytes, crc: int = 0) -> int:
     """CRC32/ISO-HDLC，与 zlib.crc32 相同。"""
     return zlib.crc32(data, crc) & 0xFFFFFFFF
+
+
+def crc16_ccitt(data: bytes) -> int:
+    """CRC16-CCITT (poly 0x1021, init 0x0000)，与 espressif/ble_ota 官方实现一致。"""
+    crc = 0
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if (crc & 0x8000) else (crc << 1) & 0xFFFF
+    return crc
+
+
+def encode_ota_cmd(cmd_id: int, fw_length: int = 0) -> bytes:
+    """编码 0x8022 特征的 20 字节 START(0x0001) / STOP(0x0002) 命令帧。"""
+    body = struct.pack("<HI12x", cmd_id, fw_length)
+    return body + struct.pack("<H", crc16_ccitt(body))
+
+
+def decode_ota_ack(data: bytes) -> tuple[int, int, int, bool]:
+    """解码 0x8022 CMD_ACK 或 0x8020 FW_ACK 的 20 字节应答帧，返回 (f0, f1, f2, crc_ok)。"""
+    if len(data) != FRAME_LEN:
+        raise ValueError(f"OTA ACK 长度 {len(data)}，应为 {FRAME_LEN}")
+    f0, f1, f2 = struct.unpack_from("<HHH", data, 0)
+    rx_crc, = struct.unpack_from("<H", data, 18)
+    return f0, f1, f2, rx_crc == crc16_ccitt(data[:18])
+
+
+def split_ota_sector_packets(sector_idx: int, sector_data: bytes, mtu: int) -> list[bytes]:
+    """将单个扇区（<=4096B）追加 2 字节 CRC16-CCITT 后按 MTU 切分为 0x8020 写入包列表。"""
+    max_chunk = max(16, min(max(mtu, 23) - 3, 244) - 3)
+    stream = sector_data + struct.pack("<H", crc16_ccitt(sector_data))
+    offsets = list(range(0, len(stream), max_chunk))
+    packets = []
+    for idx, off in enumerate(offsets):
+        seq = 0xFF if idx == len(offsets) - 1 else idx
+        packets.append(struct.pack("<HB", sector_idx, seq) + stream[off:off + max_chunk])
+    return packets
 
 
 def wav_header(total_bytes: int) -> bytes:
@@ -164,6 +218,18 @@ def selftest() -> bool:
     clip_id, offset, pcm = decode_audio(bytes.fromhex("07000000000000000000e80318fc"))
     checks.append((clip_id, offset, struct.unpack("<3h", pcm)) == (7, 0, (0, 1000, -1000)))
     checks.append(crc32(b"123456789") == 0xCBF43926)
+    checks.append(crc16_ccitt(b"123456789") == 0x31C3)
+    checks.append(encode_control(OP_OTA_BEGIN, 12, 100, 655360, 0xCBF43926, OTA_FLAG_STRICT_VER)
+                  == bytes.fromhex("02600c006400000000000a002639f4cb01000000"))
+    ota_ev = decode_event(bytes.fromhex("029100000a000000640000000000050032025000"))
+    checks.append((ota_ev["type"], ota_ev["sequence"], ota_ev["object_id"], ota_ev["arg0"],
+                   ota_ev["arg1"] & 0xFF, (ota_ev["arg1"] >> 8) & 0xFF, (ota_ev["arg1"] >> 16) & 0xFFFF)
+                  == (EVT_OTA_PROGRESS, 10, 100, 327680, 50, 2, 80))
+    start_pkt = encode_ota_cmd(OTA_CMD_START, 655360)
+    f0, f1, f2, crc_ok = decode_ota_ack(start_pkt)
+    checks.append(len(start_pkt) == 20 and crc_ok and (f0, f1, f2) == (OTA_CMD_START, 0, 10))
+    pkts = split_ota_sector_packets(3, bytes(range(256)) * 16, 247)
+    checks.append(len(pkts) == 18 and pkts[0][:3] == b"\x03\x00\x00" and pkts[-1][2] == 0xFF)
     header = wav_header(960000)
     checks.append(len(header) == 44 and header[40:44] == struct.pack("<I", 960000))
     return all(checks)
@@ -347,6 +413,12 @@ class Session:
         self.list_version = None
         self.pending_moves = []     # --move 指定的调序，拿到列表版本号后执行
         self.rx_stale_acks = 0      # 收到的“连续点没前进”的 RX_ACK 次数
+        # BLE OTA 状态
+        self.info = {}
+        self.ota_cmd_acks = asyncio.Queue()
+        self.ota_fw_acks = asyncio.Queue()
+        self.ota_task = None
+        self.should_exit = False
 
     # ---- 控制请求：串行发送，按 tx_id 配对 COMMAND_RESULT，超时重发同一报文 ----
 
@@ -440,9 +512,15 @@ class Session:
         info = json.loads(bytes(await self.client.read_gatt_char(INFO_UUID)).decode("utf-8"))
         if info.get("protocol") != PROTOCOL_VERSION:
             raise RuntimeError(f"设备协议版本 {info.get('protocol')}，本程序只支持 {PROTOCOL_VERSION}")
+        self.info = info
         self.device_id = info["device_id"]
         self.store = LocalStore(Path(self.args.out), self.device_id)
-        print(f"设备信息：固件 {info['fw']}，硬件 {info['hw']}，ID 末四位 {self.device_id[-4:]}")
+        ota_info = info.get("ota", {})
+        ota_note = ""
+        if ota_info:
+            ota_note = (f"，运行槽 {ota_info.get('running')}（上限 {ota_info.get('max_bytes', 0) // 1024}KB"
+                        f"{'，待确认新固件' if ota_info.get('pending_verify') else ''}）")
+        print(f"设备信息：固件 {info['fw']}，硬件 {info['hw']}，ID 末四位 {self.device_id[-4:]}{ota_note}")
 
         await self.client.start_notify(EVENT_UUID, self.on_event)
         await self.client.start_notify(AUDIO_UUID, self.on_audio)
@@ -453,6 +531,26 @@ class Session:
         inbox = info.get("inbox", {})
         print(f"设备收件箱容量 {inbox.get('capacity_bytes', 0) / 32000:.0f} 秒，"
               f"最多 {inbox.get('max_msgs', 0)} 条")
+
+        # 若刚完成过 --ota 升级重连，核对新固件并发送 OTA_CONFIRM 完成闭环后退出
+        if getattr(self.args, "_ota_await_verify", False):
+            res = await self.request(OP_OTA_CONFIRM, arg0=1)
+            print(f">>> 新固件重连校验完成：运行槽 {ota_info.get('running')}，版本 {info['fw']}，"
+                  f"OTA_CONFIRM -> {status_name(res['status'])}")
+            self.args._ota_done = True
+            self.should_exit = True
+            return
+
+        if self.args.ota_confirm:
+            res = await self.request(OP_OTA_CONFIRM, arg0=1)
+            print(f"确认当前 OTA 固件有效：{status_name(res['status'])}")
+        if self.args.ota_rollback:
+            res = await self.request(OP_OTA_CONFIRM, arg0=0)
+            print(f"请求回退到上一有效 OTA 槽位：{status_name(res['status'])}")
+            if res["status"] == 0:
+                self.args._ota_done = True
+                self.should_exit = True
+                return
 
         if self.args.rainbow:
             on = self.args.rainbow != "off"
@@ -495,6 +593,8 @@ class Session:
                 item = self.store.add_message(f"tone {ms}ms", fit_message(make_tone(ms)))
                 print(f"留言 #{item['id']} 已加入发件箱：测试音 {ms} ms")
         self.downlink_task = asyncio.create_task(self.send_outbox())
+        if self.args.ota and not getattr(self.args, "_ota_await_verify", False):
+            self.ota_task = asyncio.create_task(self.perform_ota(Path(self.args.ota)))
 
     # ---- 事件处理 ----
 
@@ -563,6 +663,13 @@ class Session:
         elif kind == EVT_FACTORY_RESET:
             print("\n>>> 挂坠已恢复出厂：绑定和全部数据已清除，挂坠即将断开并睡眠。"
                   "\n    请在电脑蓝牙设置里删除这台设备，按挂坠按键唤醒后重新配对。\n")
+        elif kind == EVT_OTA_PROGRESS:
+            pct = arg1 & 0xFF
+            phase = (arg1 >> 8) & 0xFF
+            next_sec = (arg1 >> 16) & 0xFFFF
+            phase_name = OTA_PHASE_NAMES[phase] if phase < len(OTA_PHASE_NAMES) else str(phase)
+            print(f"\n[OTA 事件 #{obj}] 阶段={phase_name} 进度={pct}% 已写={arg0}B 下一扇区={next_sec}"
+                  f" 状态={status_name(event['status'])}")
         else:
             print(f"  未知事件 0x{kind:02x}")
 
@@ -790,13 +897,148 @@ class Session:
         print(f"\n留言 #{msg_id} 提交失败：{status_name(status)}，将从头重发")
         return "busy" if status == 9 else "failed"
 
+    # ---- BLE OTA 固件升级（CONTROL 管控 + 0x8018 扇区数据流） ----
+
+    def on_ota_cmd_ack(self, _char, data: bytearray):
+        try:
+            ack_type, cmd_id, status, crc_ok = decode_ota_ack(bytes(data))
+            if crc_ok and ack_type == OTA_CMD_ACK:
+                self.ota_cmd_acks.put_nowait((cmd_id, status))
+        except ValueError:
+            pass
+
+    def on_ota_fw_ack(self, _char, data: bytearray):
+        try:
+            sec, status, exp_sec, crc_ok = decode_ota_ack(bytes(data))
+            if crc_ok:
+                self.ota_fw_acks.put_nowait((sec, status, exp_sec))
+        except ValueError:
+            pass
+
+    async def wait_ota_cmd_ack(self, expect_cmd: int, timeout: float = 5.0) -> int:
+        deadline = time.monotonic() + timeout
+        while True:
+            rem = max(0.1, deadline - time.monotonic())
+            cmd_id, status = await asyncio.wait_for(self.ota_cmd_acks.get(), rem)
+            if cmd_id == expect_cmd:
+                return status
+
+    async def perform_ota(self, bin_path: Path):
+        try:
+            fw = bin_path.read_bytes()
+            if len(fw) < 320 or fw[0] != 0xE9:
+                print(f"OTA 取消：{bin_path} 不是有效的 ESP-IDF 固件镜像（首字节 0x{fw[0]:02x} != 0xE9）")
+                self.args._ota_done = True
+                self.should_exit = True
+                return
+            ota_meta = self.info.get("ota", {})
+            max_bytes = ota_meta.get("max_bytes", 1048576)
+            if len(fw) > max_bytes:
+                print(f"OTA 取消：固件大小 {len(fw)} B 超过目标 OTA 槽容量 {max_bytes} B")
+                self.args._ota_done = True
+                self.should_exit = True
+                return
+
+            # 上行优先：先等挂坠把老人尚未上传的录音传完再进入升级
+            while self.upload_in_progress():
+                await asyncio.sleep(0.5)
+
+            fw_size = len(fw)
+            fw_crc = crc32(fw)
+            ota_id = int(time.time()) & 0xFFFFFFFF
+            flags = OTA_FLAG_STRICT_VER if self.args.ota_strict_ver else 0
+            total_sectors = (fw_size + OTA_SECTOR_SIZE - 1) // OTA_SECTOR_SIZE
+
+            await self.client.start_notify(OTA_COMMAND_UUID, self.on_ota_cmd_ack)
+            await self.client.start_notify(OTA_RECV_FW_UUID, self.on_ota_fw_ack)
+
+            print(f"\n=== 开始 BLE OTA 升级：{bin_path.name}（{fw_size} 字节，{total_sectors} 扇区，"
+                  f"CRC32=0x{fw_crc:08x}）===")
+            res = await self.request(OP_OTA_BEGIN, object_id=ota_id, arg0=fw_size, arg1=fw_crc, arg2=flags)
+            if res["status"] != 0:
+                print(f"OTA_BEGIN 被拒绝：{status_name(res['status'])}")
+                if res["status"] != 5:  # 非 BUSY 错误不再盲目重试
+                    self.args._ota_done = True
+                    self.should_exit = True
+                return
+
+            while not self.ota_cmd_acks.empty():
+                self.ota_cmd_acks.get_nowait()
+            while not self.ota_fw_acks.empty():
+                self.ota_fw_acks.get_nowait()
+
+            await self.client.write_gatt_char(OTA_COMMAND_UUID, encode_ota_cmd(OTA_CMD_START, fw_size),
+                                              response=True)
+            ack_st = await self.wait_ota_cmd_ack(OTA_CMD_START)
+            if ack_st != 0:
+                raise RuntimeError(f"0x8022 START_CMD 被拒绝 (status={ack_st})")
+
+            mtu = self.client.mtu_size or 23
+            t0 = time.monotonic()
+            sec = 0
+            retries = 0
+            while sec < total_sectors:
+                start = sec * OTA_SECTOR_SIZE
+                sector_bytes = fw[start:min(fw_size, start + OTA_SECTOR_SIZE)]
+                for pkt in split_ota_sector_packets(sec, sector_bytes, mtu):
+                    await self.client.write_gatt_char(OTA_RECV_FW_UUID, pkt, response=False)
+
+                try:
+                    acked_sec, fw_st, exp_sec = await asyncio.wait_for(self.ota_fw_acks.get(), 5.0)
+                except asyncio.TimeoutError:
+                    retries += 1
+                    if retries > 5:
+                        raise RuntimeError(f"扇区 {sec} 连续 5 次等待 FW_ACK 超时")
+                    print(f"\n  扇区 {sec} 超时未收到 ACK，第 {retries} 次重传……")
+                    continue
+
+                if fw_st == 0 and acked_sec == sec:
+                    sec += 1
+                    retries = 0
+                    done_b = min(fw_size, sec * OTA_SECTOR_SIZE)
+                    dt = max(0.001, time.monotonic() - t0)
+                    rate = done_b / 1024.0 / dt
+                    print(f"\r  [0x8020] 扇区 {sec}/{total_sectors} ({done_b * 100 // fw_size}%)"
+                          f" {rate:.1f} KB/s", end="", flush=True)
+                else:
+                    retries += 1
+                    if retries > 5:
+                        raise RuntimeError(f"扇区 {sec} 校验连续失败 (status={fw_st}, expected={exp_sec})")
+                    if fw_st == 2 and exp_sec <= total_sectors:
+                        sec = exp_sec
+                    print(f"\n  扇区 NACK (status={fw_st})，回退到扇区 {sec} 重传……")
+
+            await self.client.write_gatt_char(OTA_COMMAND_UUID, encode_ota_cmd(OTA_CMD_STOP, 0),
+                                              response=True)
+            stop_st = await self.wait_ota_cmd_ack(OTA_CMD_STOP)
+            if stop_st != 0:
+                raise RuntimeError(f"0x8022 STOP_CMD 失败 (status={stop_st})")
+
+            commit = await self.request(OP_OTA_COMMIT, object_id=ota_id, arg0=fw_size,
+                                        arg1=fw_crc, arg2=800)
+            if commit["status"] != 0:
+                raise RuntimeError(f"OTA_COMMIT 校验未通过：{status_name(commit['status'])}")
+
+            elapsed = time.monotonic() - t0
+            print(f"\n>>> OTA 镜像提交成功（耗时 {elapsed:.1f}s，均速 {fw_size / 1024 / elapsed:.1f} KB/s），"
+                  "等待挂坠重启并自动重连确认新固件……")
+            self.args._ota_await_verify = True
+        except Exception as error:
+            print(f"\nOTA 升级异常中止：{error or type(error).__name__}")
+            try:
+                if self.client.is_connected:
+                    await self.request(OP_OTA_ABORT, object_id=0)
+            except Exception:
+                pass
+
     # ---- 主循环 ----
 
     async def run(self, stop_at: float):
         await self.start()
         next_status = time.monotonic() + self.args.status_interval
         try:
-            while self.client.is_connected and (not stop_at or time.monotonic() < stop_at):
+            while self.client.is_connected and not self.should_exit and \
+                    (not stop_at or time.monotonic() < stop_at):
                 try:
                     event = await asyncio.wait_for(self.events.get(), 0.5)
                     await self.handle_event(event)
@@ -808,9 +1050,10 @@ class Session:
                     await self.request(OP_LIST_CLIP)
                 if self.args.status_interval and now >= next_status:
                     next_status = now + self.args.status_interval
-                    await self.request(OP_GET_STATUS)
+                    if self.ota_task is None or self.ota_task.done():
+                        await self.request(OP_GET_STATUS)
         finally:
-            for task in (self.download_task, self.downlink_task):
+            for task in (self.download_task, self.downlink_task, self.ota_task):
                 if task and not task.done():
                     task.cancel()
 
@@ -844,7 +1087,7 @@ async def main_async(args) -> int:
     from bleak.exc import BleakError
 
     stop_at = time.monotonic() + args.duration if args.duration else 0.0
-    while not stop_at or time.monotonic() < stop_at:
+    while (not stop_at or time.monotonic() < stop_at) and not getattr(args, "_ota_done", False):
         print("正在扫描 LuckyLink 设备……")
         device = await find_device(args)
         if device is None:
@@ -903,6 +1146,14 @@ def main() -> int:
                         help="连接后删除挂坠列表里的某条留言，可重复")
     parser.add_argument("--move", action="append", type=int, nargs=2, metavar=("ID", "POS"),
                         help="把留言 ID 移到播放列表第 POS 位（从 1 开始），可重复")
+    parser.add_argument("--ota", metavar="BIN",
+                        help="通过 BLE OTA 升级挂坠固件（如 build/luckylink.bin），重启后自动重连确认")
+    parser.add_argument("--ota-strict-ver", action="store_true",
+                        help="配合 --ota：拒绝刷入与当前运行版本号相同的固件")
+    parser.add_argument("--ota-confirm", action="store_true",
+                        help="显式确认当前新 OTA 固件有效（取消回滚）")
+    parser.add_argument("--ota-rollback", action="store_true",
+                        help="请求挂坠立即回滚到上一有效 OTA 槽位并重启")
     args = parser.parse_args()
     if args.rainbow and args.rainbow not in ("on", "off") and not (
             args.rainbow.isdigit() and 500 <= int(args.rainbow) <= 60000):

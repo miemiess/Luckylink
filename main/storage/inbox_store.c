@@ -1,6 +1,8 @@
 #include "inbox_store.h"
 
 #include "app_config.h"
+#include "bsp_crc32.h"
+#include "bsp_util.h"
 #include "esp32s3_nvs.h"
 #include "esp32s3_partition.h"
 #include "esp_log.h"

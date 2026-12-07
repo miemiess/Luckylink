@@ -1,9 +1,14 @@
 #include "buttons.h"
 
+#include "app_config.h"
+#include "bsp_board.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #define ALL_BUTTONS     (BUTTON_HELLO | BUTTON_VOICE)
+
+_Static_assert(BUTTON_HELLO == BSP_BIT(BOARD_KEY_HELLO), "BUTTON_HELLO must match BOARD_KEY_HELLO");
+_Static_assert(BUTTON_VOICE == BSP_BIT(BOARD_KEY_VOICE), "BUTTON_VOICE must match BOARD_KEY_VOICE");
 
 /* 手势识别的状态，只在按键任务里使用 */
 typedef struct {

@@ -178,9 +178,10 @@ void app_send_playlist(void)
 void app_refuse(ll_status_t status, uint32_t object_id, ll_module_t module, const char *what)
 {
     static const char *const names[] = {
-        [LL_BUSY] = "BUSY", [LL_NO_SPACE] = "NO_SPACE", [LL_IO_ERROR] = "IO_ERROR",
+        [LL_BAD_ARGUMENT] = "BAD_ARGUMENT", [LL_BUSY] = "BUSY", [LL_NO_SPACE] = "NO_SPACE",
+        [LL_CRC_MISMATCH] = "CRC_MISMATCH", [LL_IO_ERROR] = "IO_ERROR",
         [LL_TOO_SHORT] = "TOO_SHORT", [LL_LOW_BATTERY] = "LOW_BATTERY",
-        [LL_TIMEOUT] = "TIMEOUT",
+        [LL_NOT_READY] = "NOT_READY", [LL_TIMEOUT] = "TIMEOUT",
     };
     const char *name =
         (status < BSP_ARRAY_SIZE(names) && names[status]) ? names[status] : "ERROR";
