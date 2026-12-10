@@ -6,7 +6,7 @@
  */
 #pragma once
 
-#define APP_FW_VERSION                  "0.2.0"
+#define APP_FW_VERSION                  "0.2.0-quiet"
 
 /* ---------------- FreeRTOS 任务表 ----------------
  * 优先级数值越大越优先（NimBLE host 任务由 sdkconfig 配置）。规则：
@@ -37,6 +37,7 @@
 #define APP_BTN_POLL_MS                 10
 #define APP_BTN_DEBOUNCE_MS             30
 #define APP_BTN_LONG_PRESS_MS           600     /* 按键2：达到此时长为长按（录音） */
+#define APP_BTN_QUIET_MS                5000    /* 两个键同时按住此时长：静默模式（必须小于恢复出厂） */
 #define APP_BTN_FACTORY_RESET_MS        8000    /* 两个键同时按住此时长：恢复出厂 */
 #define APP_PAIRING_WINDOW_S            120     /* 唤醒后开放配对的时长（规范 7.2） */
 

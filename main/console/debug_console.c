@@ -67,6 +67,12 @@ static int cmd_factory(int argc, char **argv)
     return 0;
 }
 
+static int cmd_quiet(int argc, char **argv)
+{
+    hold(BUTTON_HELLO | BUTTON_VOICE, APP_BTN_QUIET_MS + 500);
+    return 0;
+}
+
 static int cmd_tone(int argc, char **argv)
 {
     const long ms = arg_number(argc, argv, 2000);
@@ -192,6 +198,7 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"press", "press key2 (no release)", cmd_press},
     {"release", "release key2", cmd_release},
     {"factory", "hold both keys 8 s (factory reset)", cmd_factory},
+    {"quiet", "hold both keys 5.5 s (quiet mode)", cmd_quiet},
     {"tone", "tone [ms]: add a test tone message", cmd_tone},
     {"fh", "fh <s>: fast-forward family hello timer", cmd_fh},
     {"inbox", "print the playlist", cmd_inbox},

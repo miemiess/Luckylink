@@ -40,6 +40,8 @@ typedef struct {
 
 static effect_t s_fault;
 static effect_t s_success;
+static volatile bool s_quiet;
+static volatile bool s_quiet_armed;
 
 static void effect_start(effect_t *effect)
 {
@@ -75,6 +77,10 @@ static void indicators_task(void *arg)
             r = (uint8_t)(rgb >> 16);
             g = (uint8_t)(rgb >> 8);
             b = (uint8_t)rgb;
+        } else if (s_quiet_armed) {
+            r = 255;    /* 两键已按满 5 秒：红色常亮，此时松开进入静默模式 */
+        } else if (s_quiet) {
+            /* 静默模式：RGB 熄灭 */
         } else if (fault_age >= 0) {
             if (bsp_color_blink((uint32_t)fault_age, FAULT_BLINK_MS)) r = 255;
         } else if (s_recording) {
@@ -153,6 +159,16 @@ void indicators_set_connected(bool on)
 void indicators_set_pairing(bool on)
 {
     s_pairing = on;
+}
+
+void indicators_set_quiet(bool on)
+{
+    s_quiet = on;
+}
+
+void indicators_set_quiet_armed(bool on)
+{
+    s_quiet_armed = on;
 }
 
 void indicators_notify_success(void)

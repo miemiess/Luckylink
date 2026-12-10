@@ -18,6 +18,7 @@ typedef struct {
     int64_t voice_press_us;
     bool combo;             /* 两个键同时按住，单独功能都已取消 */
     bool combo_fired;
+    bool combo_quiet_armed; /* 本次组合键已按满 5 秒，松开时要发 QUIET */
     bool combo_recording;   /* 组合键是在按键2已判定长按（录音）后才开始的 */
     int64_t combo_start_us;
 } gesture_t;
@@ -29,8 +30,16 @@ static void combo_begin(gesture_t *g, bool recording, int64_t time_us)
 {
     g->combo = true;
     g->combo_fired = false;
+    g->combo_quiet_armed = false;
     g->combo_recording = recording;
     g->combo_start_us = time_us;
+}
+
+/* 组合键结束（任一键松开）：按满 5 秒但没到 8 秒，进入静默模式 */
+static void combo_end(gesture_t *g, int64_t time_us)
+{
+    g->combo = false;
+    if (g->combo_quiet_armed && !g->combo_fired) s_callback(BUTTON_EVT_QUIET, time_us);
 }
 
 static void on_hello(gesture_t *g, bool pressed, int64_t time_us)
@@ -44,7 +53,7 @@ static void on_hello(gesture_t *g, bool pressed, int64_t time_us)
     if (!g->hello_armed) return;
     g->hello_armed = false;
     if (g->combo) {
-        g->combo = false;           /* 组合键提前松开：什么都不做 */
+        combo_end(g, time_us);      /* 组合键提前松开：不到 5 秒什么都不做 */
         /* 按键2之后松开也不触发功能；但录音中的按键2松开仍要结束录音 */
         if (!g->combo_recording) g->voice_armed = false;
     } else {
@@ -65,7 +74,7 @@ static void on_voice(gesture_t *g, bool pressed, int64_t time_us)
     if (!g->voice_armed) return;
     g->voice_armed = false;
     if (g->combo) {
-        g->combo = false;
+        combo_end(g, time_us);
         g->hello_armed = false;     /* 按键1之后松开也不发 HELLO */
         /* 录音中进入的组合键提前松开：录音照常结束、片段保留 */
         if (g->combo_recording && !g->combo_fired) {
@@ -79,6 +88,12 @@ static void on_voice(gesture_t *g, bool pressed, int64_t time_us)
 /* 按住时长到达阈值的判定 */
 static void on_hold(gesture_t *g, int64_t now)
 {
+    /* 组合键按满 5 秒：之后松开进入静默模式（只报一次）。是否真的在录音由控制器判断 */
+    if (g->combo && !g->combo_quiet_armed &&
+        now - g->combo_start_us >= (int64_t)APP_BTN_QUIET_MS * 1000) {
+        g->combo_quiet_armed = true;
+        s_callback(BUTTON_EVT_QUIET_ARMED, now);
+    }
     /* 组合键按满 8 秒：恢复出厂（只报一次，之后的松开什么都不做） */
     if (g->combo && !g->combo_fired &&
         now - g->combo_start_us >= (int64_t)APP_BTN_FACTORY_RESET_MS * 1000) {

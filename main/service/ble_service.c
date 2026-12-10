@@ -57,6 +57,7 @@ static ble_addr_t s_owner;
 static volatile bool s_has_owner;
 static volatile uint32_t s_pairing_deadline_s;  /* uptime 秒，0 表示窗口关闭 */
 static volatile uint32_t s_connect_time_s;
+static volatile bool s_quiet;                   /* 静默模式：不广播，也不接受连接 */
 
 void ble_store_config_init(void);
 
@@ -196,8 +197,8 @@ static const struct ble_gatt_svc_def s_services[] = {
 
 static void start_advertising(void)
 {
-    /* 只支持一个连接：已连接时不广播，断开后再恢复 */
-    if (s_conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_adv_active()) return;
+    /* 只支持一个连接：已连接时不广播，断开后再恢复；静默模式下不广播 */
+    if (s_quiet || s_conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_adv_active()) return;
 
     /* 广播包：flags + 128 位服务 UUID；名称放扫描响应，避免超过 31 字节 */
     struct ble_hs_adv_fields fields = {0};
@@ -298,6 +299,11 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             s_connect_time_s = bsp_time_s();
             s_conn = event->connect.conn_handle;
             ESP_LOGI(TAG, "connected");
+            if (s_quiet) {
+                /* 停止广播的同时刚好连上：静默模式下不保留连接 */
+                ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+                break;
+            }
             /* 建议 MTU 247；实际以协商结果为准，兼容 MTU 23 */
             ble_gattc_exchange_mtu(event->connect.conn_handle, NULL, NULL);
         } else {
@@ -512,6 +518,23 @@ void ble_service_open_pairing_window(uint16_t seconds)
     notify_link_changed();
 }
 
+void ble_service_set_quiet(bool quiet)
+{
+    s_quiet = quiet;
+    if (quiet) {
+        s_pairing_deadline_s = 0;
+        ble_gap_adv_stop();
+        const uint16_t conn = s_conn;
+        if (conn != BLE_HS_CONN_HANDLE_NONE) {
+            ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        }
+    } else if (s_host_synced) {
+        start_advertising();
+    }
+    ESP_LOGI(TAG, "quiet mode %s", quiet ? "on" : "off");
+    notify_link_changed();
+}
+
 void ble_service_tick(void)
 {
     const uint32_t now = bsp_time_s();
@@ -520,6 +543,12 @@ void ble_service_tick(void)
         s_pairing_deadline_s = 0;
         ESP_LOGI(TAG, "pairing window closed");
         notify_link_changed();
+    }
+    if (s_quiet) {
+        /* 兜底：进入静默的瞬间与连接/断开事件交错时，可能留下广播或连接 */
+        if (ble_gap_adv_active()) ble_gap_adv_stop();
+        const uint16_t open = s_conn;
+        if (open != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(open, BLE_ERR_REM_USER_CONN_TERM);
     }
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE && !s_authorized &&

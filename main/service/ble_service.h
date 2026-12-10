@@ -69,6 +69,11 @@ bool ble_service_is_bound(void);
  * 已有所有者时不接受任何新绑定 */
 void ble_service_open_pairing_window(uint16_t seconds);
 
+/* 静默模式：打开时停止广播、断开当前连接、关闭配对窗口，之后不广播也不接受连接；
+ * 关闭时恢复广播（已绑定的所有者可以重连；未绑定时调用者再打开配对窗口）。
+ * 只在内存里，重启后恢复正常 */
+void ble_service_set_quiet(bool quiet);
+
 /* 周期调用（约每秒一次）：关闭到期的配对窗口，断开长时间未授权的连接 */
 void ble_service_tick(void);
 

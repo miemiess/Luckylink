@@ -145,6 +145,10 @@ What this means for the app:
 4. An owner reconnects without any button press.
 5. Any connection that is not authorized within **30 seconds** is disconnected.
 6. There is no "re-pair" command over BLE. Pairing and reset are physical actions only.
+7. **Quiet mode** (added 2026-12-10, firmware `0.2.0-quiet`). While deep sleep is disabled in the build, the charm uses quiet mode in place of "asleep": the chip stays awake, but the charm **does not advertise, drops its connection, and its light is off**.
+   - **Enters quiet:** both buttons held 5 seconds (the light turns steady red), then released before 8 seconds. Not while a recording is running. An unpaired charm also goes quiet by itself when its 2-minute pairing window ends, instead of reopening the window.
+   - **Leaves quiet:** any button press. That press does nothing else (no hello, playback or recording). A paired charm advertises again for its owner; an unpaired charm opens a new 2-minute pairing window. A restart also ends quiet mode.
+   - **For the app:** a paired charm in quiet mode looks the same as one that is out of range. Item 4 holds only while the charm is not quiet. Keep the normal reconnect loop; do not treat it as a reset. Holding both buttons on to 8 seconds is still a factory reset, and a connected app still receives FACTORY_RESET (0x90).
 
 **Just Works gives link encryption but no man-in-the-middle protection.** The button-press pairing window is the only proof of possession, and any phone nearby could bond first during those 2 minutes. Don't describe the link as "authenticated".
 

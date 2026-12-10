@@ -83,6 +83,31 @@ static bool post(const app_event_t *event, uint32_t wait_ms)
 
 static void do_factory_reset(void);
 
+/* 静默模式：不广播、不连接、灯灭，芯片照常运行（不依赖深度睡眠）。两键按住 5 秒后松开进入，
+ * 未绑定时配对窗口到期也会进入；任一键唤醒。只在内存里，重启后恢复正常 */
+static bool s_quiet;
+static bool s_swallow_voice;    /* 唤醒用的那一次按键2：它的长按/松开事件不再触发功能 */
+
+static void set_quiet(bool on)
+{
+    s_quiet = on;
+    indicators_set_quiet(on);
+    ble_service_set_quiet(on);
+    if (on) {
+        indicators_set_rainbow(false, 0);   /* 彩虹测试优先级更高，静默时关掉 */
+        app_set_message("Quiet mode: press any key to wake");
+        return;
+    }
+    ble_link_state_t link;
+    ble_service_get_state(&link);
+    if (link.has_owner) {
+        app_set_message("Awake");
+    } else {
+        ble_service_open_pairing_window(APP_PAIRING_WINDOW_S);
+        app_set_message("Awake: pairing open for %ds", APP_PAIRING_WINDOW_S);
+    }
+}
+
 static void handle_hello_press(void)
 {
     /* 黄灯呼吸时按 HELLO 键是“确认收到家人问候”，不再发 HELLO；
@@ -115,11 +140,40 @@ static void handle_button(button_event_t event, int64_t time_us)
         [BUTTON_EVT_VOICE_LONG] = "VOICE long press",
         [BUTTON_EVT_VOICE_RELEASE] = "VOICE key released",
         [BUTTON_EVT_FACTORY_RESET] = "Both keys held 8s",
+        [BUTTON_EVT_QUIET_ARMED] = "Both keys held 5s",
+        [BUTTON_EVT_QUIET] = "Both keys released after 5s",
     };
     ESP_LOGI(TAG, "%s", names[event]);
 
     /* 生产测试模式：按键只由测试上报（TEST_INPUT），不触发任何业务 */
     if (app_test_active()) return;
+
+    /* 正在录音时两键组合不进入静默：录音照常进行，按键2松开照常结束录音 */
+    const bool recording = g_app.state == LL_STATE_RECORDING;
+
+    /* 红灯提示只在“按满 5 秒、还没松开”期间亮；之后的任何按键事件都把它关掉 */
+    indicators_set_quiet_armed(event == BUTTON_EVT_QUIET_ARMED && !recording);
+    if (event == BUTTON_EVT_QUIET_ARMED) return;
+
+    /* 按键2的一次按下如果只用来唤醒或进入静默，它后续的长按/松开事件不再触发功能 */
+    if (event == BUTTON_EVT_VOICE_DOWN) {
+        s_swallow_voice = s_quiet;
+    } else if (s_swallow_voice && (event == BUTTON_EVT_VOICE_SHORT || event == BUTTON_EVT_VOICE_LONG ||
+                                   event == BUTTON_EVT_VOICE_RELEASE)) {
+        if (event != BUTTON_EVT_VOICE_LONG) s_swallow_voice = false;
+        return;
+    }
+    /* 静默中：任何按键都只用来唤醒，这一次按键不再触发别的功能（恢复出厂除外） */
+    if (s_quiet && event != BUTTON_EVT_FACTORY_RESET) {
+        set_quiet(false);
+        return;
+    }
+    if (event == BUTTON_EVT_QUIET) {
+        if (recording) return;
+        s_swallow_voice = true;     /* 按键2先按住再组合时，它的松开事件随后才到 */
+        set_quiet(true);
+        return;
+    }
 
     /* 未绑定（配对广播态）时没有主人，问候和录音都没人收：按键只用于唤醒和恢复出厂 */
     ble_link_state_t link;
@@ -136,6 +190,8 @@ static void handle_button(button_event_t event, int64_t time_us)
     case BUTTON_EVT_VOICE_LONG:     app_voice_long(); break;
     case BUTTON_EVT_VOICE_RELEASE:  app_voice_release(time_us); break;
     case BUTTON_EVT_FACTORY_RESET:  do_factory_reset(); break;
+    case BUTTON_EVT_QUIET_ARMED:
+    case BUTTON_EVT_QUIET:          break;      /* 上面已处理 */
     }
 }
 
@@ -156,7 +212,7 @@ static void handle_link_changed(void)
     }
 }
 
-/* 未绑定时没有主人：睡眠等按键唤醒；睡眠功能关闭时重开配对窗口一直等 */
+/* 未绑定时没有主人：睡眠等按键唤醒；睡眠功能关闭时调用者改用静默模式等按键 */
 static void sleep_until_key(const char *reason)
 {
 #if BOARD_DEEP_SLEEP_ENABLED
@@ -176,6 +232,7 @@ static void do_factory_reset(void)
     recorder_request_erase();
     app_family_reset();
     indicators_set_rainbow(false, 0);
+    indicators_set_quiet(false);    /* 静默中恢复出厂：让下面的红色闪烁可见 */
     app_notify_factory_reset();     /* 数据已清空，趁连接还在告诉 APP */
     ble_service_unbind();
     app_session_reset();
@@ -196,10 +253,10 @@ static void pairing_timeout_service(void)
 {
     ble_link_state_t link;
     ble_service_get_state(&link);
-    if (link.has_owner || link.pairing_remaining_s > 0) return;
+    if (s_quiet || link.has_owner || link.pairing_remaining_s > 0) return;
     ESP_LOGI(TAG, "pairing window over without a bond");
     sleep_until_key("NOT PAIRED");
-    ble_service_open_pairing_window(APP_PAIRING_WINDOW_S);      /* 睡眠关闭：一直等配对 */
+    set_quiet(true);        /* 睡眠关闭：改为静默，任一键唤醒后重新开放配对 */
 }
 
 /* ---------------- 状态快照 ---------------- */
