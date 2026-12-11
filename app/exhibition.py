@@ -24,6 +24,15 @@ from .protocol import RATE, wav_header
 from .storage import COMPLETE, DELETED, FAILED, PLAYED, PLAYING, QUEUED, SENDING, SENT
 
 
+def _fake_battery_pct(device_key: str, connected_since: float) -> int:
+    """为展台已连接的真实 Charm 生成自然稳定的模拟剩余电量（82%~96%，随在线时间极缓下降）。"""
+    seed = sum(ord(ch) * (i + 1) for i, ch in enumerate(device_key or "0"))
+    base = 84 + (seed % 13)  # 84% ~ 96%
+    elapsed_min = max(0.0, (time.time() - connected_since) / 60.0)
+    drop = int(elapsed_min // 18)  # 约每 18 分钟降 1%
+    return max(72, base - drop)
+
+
 def _make_chime_pcm(duration_s=1.0):
     """生成一段柔和的双音提示 PCM16（用于默认示例语音或无麦克风环境兜底）。"""
     total = int(RATE * duration_s)
@@ -315,6 +324,7 @@ class PhoneMockup(QWidget):
         self.bound_key = ""
         self.all_summaries = {}
         self.summary = {}
+        self._connected_since = {}
         self.playing_item_id = None
         self.play_first = False
         self.recording_here = False
@@ -584,7 +594,9 @@ class PhoneMockup(QWidget):
             ready = bool(self.summary.get("ready"))
             active = bool(self.summary.get("active"))
             if ready:
-                self.chip.setText(t["connected"])
+                since = self._connected_since.setdefault(self.bound_key, time.time())
+                pct = _fake_battery_pct(self.bound_key, since)
+                self.chip.setText(f"{t['connected']} · 🔋{pct}%")
                 self.chip.setObjectName("charmChipOn")
             elif active:
                 self.chip.setText(t["connecting"])

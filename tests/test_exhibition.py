@@ -111,6 +111,7 @@ def test_exhibition_dual_real_charms_two_way_relay(tmp_path, monkeypatch):
         ex.phone_left.bind_key(KEY_A)
         ex.phone_right.bind_key(KEY_B)
         wait_until(lambda: "已连接" in ex.phone_left.chip.text() and "已连接" in ex.phone_right.chip.text())
+        assert "%" in ex.phone_left.chip.text() and "%" in ex.phone_right.chip.text()
 
         # 1) 右机（孩子）点打个招呼 -> 发往 Charm A（奶奶）
         ex.phone_right.hello_btn.click()
