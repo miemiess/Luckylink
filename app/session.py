@@ -55,7 +55,7 @@ class Session:
         # 展示版状态与电脑代录
         self.show_light = {"mode": 0, "color": 0, "period": 0}
         self.show_loop = False
-        self.show_voices = {"enabled": False, "count": 0, "duration_s": 0.0}
+        self.show_voices = {"enabled": False, "count": 0, "duration_s": 0.0, "supported": True}
         self._proxy_recorder = None
         self._proxy_seq = None
         self._proxy_task: asyncio.Task | None = None
@@ -377,14 +377,30 @@ class Session:
     async def query_showcase(self):
         if not self.is_showcase:
             return
-        reply_light = await self.cmd(Op.SHOW_LIGHT, a=SHOW_QUERY)
-        mode, color = decode_show_light(reply_light.b)
-        self.show_light = {"mode": mode, "color": color, "period": self.show_light.get("period", 0)}
-        reply_mode = await self.cmd(Op.SHOW_MODE, a=SHOW_QUERY)
-        self.show_loop = bool(reply_mode.b)
-        reply_voices = await self.cmd(Op.SHOW_VOICES, a=SHOW_QUERY)
-        v_on, v_cnt, v_dur = decode_show_voices(reply_voices.b)
-        self.show_voices = {"enabled": v_on, "count": v_cnt, "duration_s": v_dur}
+        try:
+            reply_light = await self.cmd(Op.SHOW_LIGHT, a=SHOW_QUERY)
+            mode, color = decode_show_light(reply_light.b)
+            self.show_light = {"mode": mode, "color": color, "period": self.show_light.get("period", 0)}
+        except Rejected as exc:
+            if exc.code != 13:
+                raise
+            self.log("固件不支持 SHOW_LIGHT，已跳过查询")
+        try:
+            reply_mode = await self.cmd(Op.SHOW_MODE, a=SHOW_QUERY)
+            self.show_loop = bool(reply_mode.b)
+        except Rejected as exc:
+            if exc.code != 13:
+                raise
+            self.log("固件不支持 SHOW_MODE，已跳过查询")
+        try:
+            reply_voices = await self.cmd(Op.SHOW_VOICES, a=SHOW_QUERY)
+            v_on, v_cnt, v_dur = decode_show_voices(reply_voices.b)
+            self.show_voices = {"enabled": v_on, "count": v_cnt, "duration_s": v_dur, "supported": True}
+        except Rejected as exc:
+            if exc.code != 13:
+                raise
+            self.show_voices = {"enabled": False, "count": 0, "duration_s": 0.0, "supported": False}
+            self.log("当前固件不支持内置语音（SHOW_VOICES），已自动跳过")
         self.changed()
 
     def _set_main_state(self, code):

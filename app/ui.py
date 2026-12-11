@@ -863,11 +863,15 @@ class Window(QMainWindow):
                 self._refresh_show_color_btn()
                 self.show_period.setValue(sl.get("period", 0))
                 self.show_loop_chk.setChecked(bool(snap.get("show_loop")))
+                v_supported = sv.get("supported", True)
                 v_on = bool(sv.get("enabled"))
                 v_cnt = sv.get("count", 0)
                 v_dur = sv.get("duration_s", 0.0)
                 self.show_voices_chk.setChecked(v_on)
-                self.show_voices_chk.setText(f"内置语音 {'开' if v_on else '关'}（{v_cnt} 条，{v_dur:.1f} 秒）")
+                self.show_voices_chk.setText(
+                    f"内置语音 {'开' if v_on else '关'}（{v_cnt} 条，{v_dur:.1f} 秒）"
+                    if v_supported else "内置语音（当前固件不支持）"
+                )
         self.enable_actions()
 
     def enable_actions(self):
@@ -896,7 +900,7 @@ class Window(QMainWindow):
         self.show_color_btn.setEnabled(show_ready and self.show_light_mode.currentData() != 5)
         self.show_period.setEnabled(show_ready)
         self.show_loop_chk.setEnabled(show_ready)
-        self.show_voices_chk.setEnabled(show_ready)
+        self.show_voices_chk.setEnabled(show_ready and (s.get("show_voices") or {}).get("supported", True))
         self.write_default_btn.setEnabled(bool(s.get("is_showcase") and v2))
         self.record.setEnabled(v2 or self.recording_now)
         self.refresh.setEnabled(v2 and ready)

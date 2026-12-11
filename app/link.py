@@ -29,6 +29,7 @@ class Rejected(RuntimeError):
 class Link:
     """单连接控制通道。RESULT 和后续通知可能在 GATT 写返回前全部到达。"""
     timeout = 2.0
+    follow_timeout = 5.0
 
     def __init__(self, transport: Transport, version, receive, raw, log):
         self.transport, self.version = transport, version
@@ -101,7 +102,7 @@ class Link:
                     raise ValueError("PING 返回的 nonce 不一致")
                 if self.follow:
                     try:
-                        follow = await asyncio.wait_for(self.follow, self.timeout)
+                        follow = await asyncio.wait_for(self.follow, self.follow_timeout)
                         if self.lost.is_set():
                             raise ConnectionError(self.reason)
                         return follow

@@ -361,3 +361,32 @@ def test_builtin_voice_playback_events_and_msg_id_limit(tmp_path):
         db.db.close()
 
     asyncio.run(scenario())
+
+
+def test_query_showcase_tolerates_unsupported_show_voices(tmp_path):
+    """旧版 showcase 固件不支持 SHOW_VOICES(0x57) 时不应断开连接，自动标记 supported=False。"""
+    async def scenario():
+        db = Store(tmp_path)
+        db.register(dict(protocol=2, device_id=KEY, fw="0.2.1-show", variant="show", mic=False, rx_audio=True,
+                         inbox={"capacity_bytes": 960000, "max_msgs": 8}), "AA:BB", "LuckyLink-CACA")
+        board = ShowcaseBoard(variant="show", mic=False, light_mode=2, light_color=0xFF0000, loop_mode=1)
+        orig_write = board.write_control
+
+        async def reject_voices(frame):
+            ver, op, tx, obj, a, b, c = struct.unpack("<BBHIIII", frame)
+            if op == Op.SHOW_VOICES:
+                board.emit(Kind.RESULT, tx, op, 0, 13)  # UNSUPPORTED
+                return
+            await orig_write(frame)
+
+        board.write_control = reject_voices
+        s = Session(board, db, KEY, 2, lambda *_: None, lambda *_: None, lambda: None)
+        s.info = {"fw": "0.2.1-show", "variant": "show", "mic": False}
+        await board.subscribe(s.link.notification, s.audio)
+        await s.query_showcase()
+        assert s.show_light["mode"] == 2 and s.show_light["color"] == 0xFF0000
+        assert s.show_loop is True
+        assert s.show_voices["supported"] is False
+        db.db.close()
+
+    asyncio.run(scenario())
