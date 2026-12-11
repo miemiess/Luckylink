@@ -1,6 +1,6 @@
 # LuckyLink 挂坠固件（产品 PCB）
 
-> **展示版本（showcase 分支，固件 0.2.1-show，INFO 标记 `variant:"show"`、无麦克风版 `mic:false`）**：展品专用，上位机控制灯效、循环播放挂坠里的录音、用电脑麦克风代录。说明见 [Docs/展示版本.md](Docs/展示版本.md)。不要合入 main。
+> **展示版本（showcase 分支，固件 0.2.1-show，INFO 标记 `variant:"show"`、无麦克风版 `mic:false`）**：展品专用，内置固定语音（没有留言时短按轮流播放，源文件在 `main/voices/`）、上位机控制灯效、循环播放挂坠里的录音、用电脑麦克风代录。说明见 [Docs/展示版本.md](Docs/展示版本.md)。不要合入 main。
 
 创新设计课设。本工程在 LuckyLink 产品 PCB（ESP32-S3，原理图 `V2-电池 V1.0`）上实现
 [LuckyLink 开发规范 v0.2](Docs/LuckyLink开发规范-v0.2.md) 的功能（协议版本 2）：

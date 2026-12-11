@@ -9,7 +9,7 @@
  *   app_family.c      家人问候（APP_HELLO）的提示、计时和结果回报
  *   app_debug.c       调试命令（测试留言、打印收件箱）
  *   app_test.c        生产测试模式（TEST_MODE / TEST_RUN / TEST_STOP）
- *   app_show.c        展示版本：灯效、循环播放、电脑代录（showcase 分支）
+ *   app_show.c        展示版本：灯效、循环播放、内置语音、电脑代录（showcase 分支）
  */
 #pragma once
 
@@ -173,6 +173,8 @@ ll_status_t app_show_cmd_light(const ll_control_t *c, uint32_t *result_arg1);
 ll_status_t app_show_cmd_mode(const ll_control_t *c, uint32_t *result_arg1);
 bool app_show_loop(void);                       /* 循环播放模式 */
 bool app_show_pick(inbox_msg_t *out);           /* 循环模式下短按要播的留言 */
+ll_status_t app_show_cmd_voices(const ll_control_t *c, uint32_t *result_arg1);
+bool app_show_pick_voice(inbox_msg_t *out);     /* 没有留言时短按要播的内置语音（轮流） */
 void app_show_msg_committed(uint32_t id);       /* 新留言：下一次短按优先播放 */
 void app_show_record_start(void);               /* 按键2长按：代录开始 */
 void app_show_record_release(int64_t time_us);  /* 按键2松开：代录结束 */

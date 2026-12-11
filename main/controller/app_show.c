@@ -3,12 +3,15 @@
  *  - SHOW_LIGHT：上位机指定 RGB 灯效（常亮 / 呼吸 / 闪烁 / 彩虹 / 全灭），盖过业务灯效，录音灯不受影响；
  *  - SHOW_MODE：循环播放模式。按键2短按按顺序轮流播放播放列表里的留言，播完不删除；
  *    播放中短按切到下一条；新收到的留言下一次短按优先播放，之后加入轮流；
+ *  - SHOW_VOICES：内置语音（main/voices 目录里的 WAV 编进固件）。短按时列表里没有可播的留言，
+ *    就轮流播放内置语音；播内置语音时短按切到下一条。默认开；
  *  - 代录：展品麦克风坏了。长按按键2不采集，只亮录音灯并发 SHOW_RECORD 事件，
  *    由上位机用电脑麦克风录音、当作挂坠的录音保存；
- * 灯效和循环模式存 NVS，重启后保持。
+ * 灯效、循环模式和内置语音开关存 NVS，重启后保持。
  */
 #include "app_priv.h"
 #include "esp_log.h"
+#include "voices.h"
 
 #define KEY_SHOW                "show"
 #define SHOW_PERIOD_MIN_MS      200
@@ -20,7 +23,8 @@ static const char *TAG = "show";
 typedef struct {
     uint8_t light;          /* ll_show_light_t */
     uint8_t loop;           /* 循环播放模式 */
-    uint16_t reserved;
+    uint8_t voices_off;     /* 1 = 关闭内置语音（0 = 开，出厂默认） */
+    uint8_t reserved;
     uint32_t color;         /* 0xRRGGBB */
     uint32_t period_ms;     /* 0 = 该效果的默认周期 */
 } show_settings_t;
@@ -30,6 +34,7 @@ _Static_assert((int)LL_SHOW_LIGHT_RAINBOW == (int)INDICATORS_SHOW_RAINBOW, "ligh
 static show_settings_t s_cfg;
 static uint32_t s_priority_msg;     /* 新收到的留言：下一次短按先播 */
 static uint32_t s_last_played;      /* 轮流位置：上一次播放的留言 */
+static uint32_t s_voice_next;       /* 内置语音：下一次播第几条 */
 
 static bool s_rec_active;           /* 代录进行中（按键2长按未松开） */
 static uint32_t s_rec_seq;
@@ -48,12 +53,14 @@ static void save(void)
 void app_show_load(void)
 {
     if (esp32s3_nvs_load_exact(g_app.nvs, KEY_SHOW, &s_cfg, sizeof(s_cfg)) != ESP_OK ||
-        s_cfg.light > LL_SHOW_LIGHT_MAX || s_cfg.loop > 1) {
+        s_cfg.light > LL_SHOW_LIGHT_MAX || s_cfg.loop > 1 || s_cfg.voices_off > 1) {
         s_cfg = (show_settings_t){0};
     }
+    voices_init();
     apply_light();
-    ESP_LOGI(TAG, "showcase firmware: light %u color %06lx, loop play %s", s_cfg.light,
-             (unsigned long)s_cfg.color, s_cfg.loop ? "ON" : "OFF");
+    ESP_LOGI(TAG, "showcase firmware: light %u color %06lx, loop play %s, built-in voices %s (%lu)",
+             s_cfg.light, (unsigned long)s_cfg.color, s_cfg.loop ? "ON" : "OFF",
+             s_cfg.voices_off ? "OFF" : "ON", (unsigned long)voices_count());
 }
 
 /* ---------------- 命令 ---------------- */
@@ -93,6 +100,43 @@ ll_status_t app_show_cmd_mode(const ll_control_t *c, uint32_t *result_arg1)
     }
     *result_arg1 = s_cfg.loop;
     return LL_OK;
+}
+
+/* SHOW_VOICES：arg0 = 1 开 / 0 关（0xFF 只查询）。
+ * COMMAND_RESULT.arg1 = 开关 | 条数 << 8 | 总时长（单位 0.1 秒，最大 65535）<< 16 */
+ll_status_t app_show_cmd_voices(const ll_control_t *c, uint32_t *result_arg1)
+{
+    if (c->object_id != 0 || c->arg1 != 0 || c->arg2 != 0) return LL_BAD_ARGUMENT;
+    if (c->arg0 != SHOW_QUERY) {
+        if (c->arg0 > 1) return LL_BAD_ARGUMENT;
+        s_cfg.voices_off = c->arg0 ? 0 : 1;
+        s_voice_next = 0;
+        save();
+        app_set_message("Built-in voices %s", s_cfg.voices_off ? "OFF" : "ON");
+    }
+    uint32_t tenths = 0;
+    for (uint32_t i = 0; i < voices_count(); i++) {
+        tenths += voices_size(i) / (LL_AUDIO_BYTES_PER_SEC / 10);
+    }
+    if (tenths > 0xFFFF) tenths = 0xFFFF;
+    *result_arg1 = (s_cfg.voices_off ? 0u : 1u) | (voices_count() & 0xFF) << 8 | tenths << 16;
+    return LL_OK;
+}
+
+/* 列表里没有可播的留言时，短按要播的内置语音：按顺序轮流，到末尾回到第 1 条 */
+bool app_show_pick_voice(inbox_msg_t *out)
+{
+    const uint32_t count = voices_count();
+    if (s_cfg.voices_off || count == 0) return false;
+    const uint32_t index = s_voice_next % count;
+    s_voice_next = index + 1;
+    *out = (inbox_msg_t){
+        .id = LL_SHOW_VOICE_ID_BASE + index,
+        .size = voices_size(index),
+        .state = LL_MSG_QUEUED,
+        .position = 0xFF,
+    };
+    return true;
 }
 
 /* ---------------- 循环播放 ---------------- */

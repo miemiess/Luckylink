@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "inbox_store.h"
 #include "ll_protocol.h"
+#include "voices.h"
 
 #define CHUNK_SAMPLES       BOARD_AUDIO_CHUNK_FRAMES        /* 20 ms */
 #define CHUNK_BYTES         (CHUNK_SAMPLES * 2)
@@ -80,6 +81,11 @@ static int load_chunk(const play_command_t *command, uint32_t offset)
             const float wave = sinf(2.0f * (float)M_PI * 1318.5f * t) +
                                0.3f * sinf(2.0f * (float)M_PI * 2637.0f * t);
             s_mono[i] = (int16_t)(9000.0f * env * wave);
+        }
+    } else if (LL_SHOW_IS_VOICE(command->msg_id)) {
+        /* 展示版本内置语音：从固件里解码 */
+        if (voices_read(command->msg_id - LL_SHOW_VOICE_ID_BASE, offset, s_mono, len) != ESP_OK) {
+            return -1;
         }
     } else if (inbox_store_read(command->msg_id, offset, s_mono, len) != ESP_OK) {
         return -1;

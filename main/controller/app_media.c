@@ -48,6 +48,13 @@ static void start_playback(const inbox_msg_t *message)
     indicators_set_playing(true);
     app_send_event(LL_EVT_PLAYBACK_STARTED, LL_OK, message->id, g_app.play_duration_ms,
                    inbox_store_queued_count());
+    if (LL_SHOW_IS_VOICE(message->id)) {
+        app_set_message("Playing built-in voice #%lu %lu.%lus",
+                        (unsigned long)(message->id - LL_SHOW_VOICE_ID_BASE + 1),
+                        (unsigned long)(g_app.play_duration_ms / 1000),
+                        (unsigned long)(g_app.play_duration_ms % 1000 / 100));
+        return;
+    }
     app_send_playlist();    /* 这条的状态变为“正在播放” */
     app_set_message("Playing message #%lu %lu.%lus", (unsigned long)message->id,
                     (unsigned long)(g_app.play_duration_ms / 1000),
@@ -59,6 +66,10 @@ static void start_playback(const inbox_msg_t *message)
 static void complete_playback(uint32_t id, uint32_t played_ms)
 {
     app_send_event(LL_EVT_PLAYBACK_FINISHED, LL_OK, id, played_ms, LL_PLAY_END_COMPLETE);
+    if (LL_SHOW_IS_VOICE(id)) {
+        app_set_message("Built-in voice #%lu played", (unsigned long)(id - LL_SHOW_VOICE_ID_BASE + 1));
+        return;     /* 内置语音不在列表里 */
+    }
     if (app_show_loop()) {
         app_send_playlist();
         app_set_message("Message #%lu played, kept (loop)", (unsigned long)id);
@@ -136,10 +147,13 @@ static bool finish_interrupted(ll_play_end_t reason)
 }
 
 /* 短按（开发规范 5.4）：播放中则停止（留言保留）；否则播放列表第 1 条。
- * 展示版本循环播放模式：轮流播放（新收到的优先），播放中短按切到下一条 */
+ * 展示版本：
+ *  - 循环播放模式：轮流播放（新收到的优先），播放中短按切到下一条；
+ *  - 内置语音：列表里没有可播的留言时轮流播放固件里的内置语音，播内置语音时短按切到下一条 */
 void app_voice_short(void)
 {
-    if (finish_interrupted(LL_PLAY_END_STOPPED) && !app_show_loop()) {
+    const bool was_voice = g_app.voice_interrupted && LL_SHOW_IS_VOICE(g_app.voice_interrupted_msg);
+    if (finish_interrupted(LL_PLAY_END_STOPPED) && !app_show_loop() && !was_voice) {
         app_set_message("Playback stopped, message kept");
         return;
     }
@@ -162,7 +176,8 @@ void app_voice_short(void)
         return;
     }
     inbox_msg_t message;
-    if (app_show_loop() ? app_show_pick(&message) : inbox_store_head(&message)) {
+    const bool has_message = app_show_loop() ? app_show_pick(&message) : inbox_store_head(&message);
+    if (has_message || app_show_pick_voice(&message)) {
         start_playback(&message);
     } else {
         player_ding();      /* 列表为空：只响“叮”一声，不亮灯 */

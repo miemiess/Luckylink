@@ -96,6 +96,7 @@ static ll_status_t cmd_pause_upload(const ll_control_t *c, follow_t *follow)
 static ll_status_t cmd_msg_begin(const ll_control_t *c, follow_t *follow)
 {
     if (c->arg2 < 1 || c->arg2 > LL_MAX_WINDOW) return LL_BAD_ARGUMENT;
+    if (LL_SHOW_IS_VOICE(c->object_id)) return LL_BAD_ARGUMENT;     /* 内置语音的编号范围 */
     if (app_uplink_busy()) return LL_BUSY;      /* 上行优先 */
     if (rx_transfer_active() && rx_transfer_msg_id() != c->object_id) app_stop_receiving();
 
@@ -141,8 +142,9 @@ static ll_status_t cmd_msg_move(const ll_control_t *c, follow_t *follow)
 static ll_status_t cmd_msg_delete(const ll_control_t *c)
 {
     app_stop_receiving_msg(c->object_id);
-    /* 正在播放的留言被删除：先停止播放 */
-    if (g_app.play_token != 0 && (c->object_id == 0 || c->object_id == g_app.play_msg)) {
+    /* 正在播放的留言被删除：先停止播放（内置语音不在列表里，不受影响） */
+    if (g_app.play_token != 0 && !LL_SHOW_IS_VOICE(g_app.play_msg) &&
+        (c->object_id == 0 || c->object_id == g_app.play_msg)) {
         app_stop_playback(LL_PLAY_END_DELETED);
     }
     return inbox_store_delete(c->object_id, NULL);
@@ -245,6 +247,8 @@ static ll_status_t dispatch(const ll_control_t *c, follow_t *follow, uint32_t *r
         return app_show_cmd_light(c, result_arg1);
     case LL_OP_SHOW_MODE:
         return app_show_cmd_mode(c, result_arg1);
+    case LL_OP_SHOW_VOICES:
+        return app_show_cmd_voices(c, result_arg1);
 
     case LL_OP_OTA_BEGIN: {
         const ll_status_t st = app_ota_cmd_begin(c);

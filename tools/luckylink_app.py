@@ -71,6 +71,8 @@ OP_TEST_MODE = 0x51
 OP_READ_BATTERY = 0x54
 OP_SHOW_LIGHT = 0x55       # 展示版本：灯效
 OP_SHOW_MODE = 0x56        # 展示版本：循环播放模式
+OP_SHOW_VOICES = 0x57      # 展示版本：内置语音开关
+SHOW_VOICE_ID_BASE = 0xFFFF0000   # 内置语音在 PLAYBACK_* 事件里的 object_id = 基数 + 序号
 OP_OTA_BEGIN = 0x60
 OP_OTA_COMMIT = 0x61
 OP_OTA_ABORT = 0x62
@@ -250,6 +252,8 @@ def selftest() -> bool:
     checks.append(device_variant({"fw": "0.2.1-show", "variant": "show", "mic": False}) == ("show", False))
     checks.append(encode_control(OP_SHOW_LIGHT, 1, 0, 3, 0xFF8800, 2000) == bytes.fromhex(
         "0255010000000000030000000088ff00d0070000"))
+    checks.append(encode_control(OP_SHOW_VOICES, 2, arg0=0xFF) == bytes.fromhex(
+        "0257020000000000ff0000000000000000000000"))
     return all(checks)
 
 
@@ -597,8 +601,8 @@ class Session:
             mv = result["arg1"]
             print(f"电池电压：{mv} mV（{status_name(result['status'])}）" if mv or result["status"] == 0
                   else f"电池电压读取：{status_name(result['status'])}")
-        if (self.args.show_light or self.args.show_loop) and self.variant != "show":
-            print("提示：设备不是展示版本，忽略 --show-light / --show-loop")
+        if (self.args.show_light or self.args.show_loop or self.args.show_voices) and self.variant != "show":
+            print("提示：设备不是展示版本，忽略 --show-light / --show-loop / --show-voices")
         elif self.args.show_light:
             effect, color, period = self.args.show_light
             result = await self.request(OP_SHOW_LIGHT, arg0=effect, arg1=color, arg2=period)
@@ -606,6 +610,12 @@ class Session:
         if self.args.show_loop and self.variant == "show":
             result = await self.request(OP_SHOW_MODE, arg0=1 if self.args.show_loop == "on" else 0)
             print(f"循环播放模式 {self.args.show_loop}：{status_name(result['status'])}")
+        if self.args.show_voices and self.variant == "show":
+            arg0 = {"on": 1, "off": 0, "query": 0xFF}[self.args.show_voices]
+            result = await self.request(OP_SHOW_VOICES, arg0=arg0)
+            v = result["arg1"]
+            print(f"内置语音：{'开' if v & 0xFF else '关'}，共 {(v >> 8) & 0xFF} 条、"
+                  f"{(v >> 16) / 10:.1f} 秒（{status_name(result['status'])}）")
         if self.args.play_mode:
             result = await self.request(OP_SET_PLAY_MODE, arg0=1 if self.args.play_mode == "on" else 0)
             print(f"设置短按播放 {self.args.play_mode}：{status_name(result['status'])}")
@@ -706,6 +716,11 @@ class Session:
                 print(f"把留言 #{msg_id} 移到第 {position} 位：{status_name(result['status'])}")
                 if result["status"] == 16:
                     self.pending_moves.insert(0, (msg_id, position))   # 挂坠会推送新列表，再试一次
+        elif kind == EVT_PLAYBACK_STARTED and obj >= SHOW_VOICE_ID_BASE:
+            print(f">>> 挂坠开始播放内置语音 {obj - SHOW_VOICE_ID_BASE + 1}（{arg0 / 1000:.1f} 秒）")
+        elif kind == EVT_PLAYBACK_FINISHED and obj >= SHOW_VOICE_ID_BASE:
+            reason = PLAY_END_REASONS[arg1] if arg1 < len(PLAY_END_REASONS) else str(arg1)
+            print(f"内置语音 {obj - SHOW_VOICE_ID_BASE + 1} 播放结束：{reason}")
         elif kind == EVT_PLAYBACK_STARTED:
             print(f">>> 挂坠开始播放留言 #{obj}（{arg0 / 1000:.1f} 秒），列表共 {arg1} 条")
         elif kind == EVT_PLAYBACK_FINISHED:
@@ -1200,6 +1215,8 @@ def main() -> int:
     parser.add_argument("--show-light", metavar="效果[:RRGGBB[:毫秒]]",
                         help="展示版本灯效：auto/off/solid/breathe/blink/rainbow，如 breathe:FF8800:2000")
     parser.add_argument("--show-loop", choices=["on", "off"], help="展示版本循环播放模式")
+    parser.add_argument("--show-voices", choices=["on", "off", "query"],
+                        help="展示版本内置语音：没有留言时短按轮流播放固件里的语音")
     parser.add_argument("--play-mode", choices=["on", "off"],
                         help="设置挂坠按键2短按播放开关")
     parser.add_argument("--clear-list", action="store_true",

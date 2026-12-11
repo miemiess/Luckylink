@@ -61,6 +61,8 @@ typedef enum {
     LL_OP_SHOW_LIGHT    = 0x55,     /* arg0=ll_show_light_t（0xFF 只查询），arg1=0xRRGGBB，arg2=周期 ms（0 默认）；
                                      * RESULT.arg1 = 当前灯效 << 24 | 颜色。存 NVS */
     LL_OP_SHOW_MODE     = 0x56,     /* arg0=1 循环播放 / 0 普通（0xFF 只查询）；RESULT.arg1 = 当前模式。存 NVS */
+    LL_OP_SHOW_VOICES   = 0x57,     /* 内置语音：arg0=1 开 / 0 关（0xFF 只查询）；
+                                     * RESULT.arg1 = 开关 | 条数 << 8 | 总时长（0.1 秒）<< 16。存 NVS，默认开 */
     /* BLE OTA 固件升级管控（数据通道复用官方 0x8018 服务） */
     LL_OP_OTA_BEGIN     = 0x60,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=flags */
     LL_OP_OTA_COMMIT    = 0x61,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=reboot_ms */
@@ -154,6 +156,11 @@ typedef enum {
     LL_SHOW_REC_START = 1,          /* 按键2长按：上位机开始用电脑麦克风录音 */
     LL_SHOW_REC_LIMIT = 2,          /* 满 30 秒自动结束，arg1 = 30000 */
 } ll_show_rec_phase_t;
+
+/* 展示版本内置语音的编号：PLAYBACK_STARTED / FINISHED 的 object_id = 基数 + 序号（0 起）。
+ * 不在播放列表里；下行留言不得使用这个范围的 msg_id */
+#define LL_SHOW_VOICE_ID_BASE   0xFFFF0000u
+#define LL_SHOW_IS_VOICE(id)    ((uint32_t)(id) >= LL_SHOW_VOICE_ID_BASE)
 
 /* 录音停止原因（RECORD_STOPPED.arg1） */
 typedef enum {
