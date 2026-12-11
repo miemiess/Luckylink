@@ -326,7 +326,6 @@ class Window(QMainWindow):
         self.batch_menu.addAction("批量导入 WAV…", self.batch_import_wav)
         self.batch_menu.addSeparator()
         self.batch_menu.addAction("清空播放列表…", self.batch_clear_playlist)
-        self.batch_menu.addAction("恢复出厂并睡眠（出货）…", self.batch_factory_sleep)
         self.batch_menu_btn.setMenu(self.batch_menu)
         batch_row.addWidget(self.batch_menu_btn)
         self.unpair = button("删配对", self.remove_pair, batch_row)
@@ -362,7 +361,6 @@ class Window(QMainWindow):
         self.identity.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         r1.addWidget(self.identity, 1)
         self.read_battery_btn = button("读取电压", lambda: self.call("read_battery", self.current_key), r1, primary=True)
-        self.sleep_btn = button("恢复出厂并睡眠", self.factory_sleep_current, r1)
 
         r2 = hbox(head_col, 14)
         self.metrics = QLabel("电压：未读取    主状态：—")
@@ -531,7 +529,6 @@ class Window(QMainWindow):
         self.read_bat_act = menu.addAction("读取电压（READ_BATTERY）", lambda: self.call("read_battery", self.current_key))
         self.ping = menu.addAction("PING", lambda: self.call("command", self.current_key, Op.PING, 0, int(time.time()) & 0xffffffff))
         self.clear_list = menu.addAction("清空当前挂坠播放列表…", self.clear_playlist)
-        self.sleep_act = menu.addAction("当前挂坠恢复出厂并睡眠（出货）…", self.factory_sleep_current)
         menu.addSeparator()
         menu.addAction("重置上位机（删除所有绑定与本地数据）…", self.reset_host)
 
@@ -783,8 +780,7 @@ class Window(QMainWindow):
         self.scan.setEnabled(not self.scanning_now and not self.recording_now)
         self.unpair.setEnabled(bool(cur_item))
         self.read_battery_btn.setEnabled(ready)
-        self.sleep_btn.setEnabled(ready)
-        for obj in (self.manual, self.get_status, self.read_bat_act, self.ping, self.sleep_act):
+        for obj in (self.manual, self.get_status, self.read_bat_act, self.ping):
             obj.setEnabled(ready)
         self.tests.set_ready(ready, self.current_key, dev.get("name") or (cur_item["name"] if cur_item else ""))
 
@@ -859,29 +855,6 @@ class Window(QMainWindow):
             f"确定清空已勾选的 {len(keys)} 台挂坠播放列表中的全部留言和音频？",
         ) == QMessageBox.StandardButton.Yes:
             self.call("batch_clear_playlist", keys)
-
-    def batch_factory_sleep(self):
-        keys = self.checked_ready_keys()
-        if not keys:
-            self.error("", "请先在左侧勾选至少一台已就绪的挂坠")
-            return
-        if QMessageBox.question(
-            self, "批量恢复出厂并睡眠",
-            f"确定让已勾选的 {len(keys)} 台挂坠清空全部数据与绑定并进入深度睡眠，同时删除本机 Windows 配对？\n"
-            "之后按挂坠任一按键可唤醒并重新配对。",
-        ) == QMessageBox.StandardButton.Yes:
-            self.call("batch_factory_sleep", keys)
-
-    def factory_sleep_current(self):
-        item = self.summary_map.get(self.current_key)
-        if not item:
-            return
-        if QMessageBox.question(
-            self, "恢复出厂并睡眠",
-            f"确定让 {item['name']} 清空全部数据与绑定并进入深度睡眠，同时删除本机 Windows 配对？\n"
-            "之后按挂坠任一按键可唤醒并重新配对。",
-        ) == QMessageBox.StandardButton.Yes:
-            self.call("factory_sleep", self.current_key)
 
     def show_battery_batch(self, rows):
         BatteryBatchDialog(self, rows).exec()

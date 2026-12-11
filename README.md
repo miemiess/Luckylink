@@ -97,4 +97,4 @@ py -3.14 -m venv .venv
 
 ## 代码位置
 
-`main.py` 启动应用。`app/ui.py` 为 Qt Widgets 多设备主窗口。`app/function_tests.py` 为功能测试窗口（RGB、电池电压、恢复出厂并睡眠）。`app/production_test.py` 为生产测试的测试项、门限和报告，`app/production_window.py` 为单台锁定生产测试窗口。`app/device_qr.py` 按 BLE 读到的 device_id 生成二维码，`app/qr_window.py` 为设备二维码窗口。`app/connection.py` 封装单台设备连接生命周期 `DeviceConnection` 与音频并发门控 `AudioGate`。`app/worker.py` 管理单一后台 asyncio 线程、多设备字典、BLE 连接锁及跨线程信号。`app/ble.py` 封装 WinRT BLE。`app/protocol.py` 和 `app/link.py` 负责帧编解码、命令串行化与重试。`app/session.py`、`app/transfers.py` 负责状态对齐和传输。`app/storage.py`、`app/audio.py` 管理持久化、WAV 和麦克风。`tests/` 包含协议、会话、多设备及界面测试。
+`main.py` 启动应用。`app/ui.py` 为 Qt Widgets 多设备主窗口。`app/function_tests.py` 为功能测试窗口（RGB、电池电压）。`app/production_test.py` 为生产测试的测试项、门限和报告，`app/production_window.py` 为单台锁定生产测试窗口。`app/device_qr.py` 按 BLE 读到的 device_id 生成二维码，`app/qr_window.py` 为设备二维码窗口。`app/connection.py` 封装单台设备连接生命周期 `DeviceConnection` 与音频并发门控 `AudioGate`。`app/worker.py` 管理单一后台 asyncio 线程、多设备字典、BLE 连接锁及跨线程信号。`app/ble.py` 封装 WinRT BLE。`app/protocol.py` 和 `app/link.py` 负责帧编解码、命令串行化与重试。`app/session.py`、`app/transfers.py` 负责状态对齐和传输。`app/storage.py`、`app/audio.py` 管理持久化、WAV 和麦克风。`tests/` 包含协议、会话、多设备及界面测试。
