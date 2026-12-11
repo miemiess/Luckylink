@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .exhibition import ExhibitionWindow
 from .function_tests import FunctionTests
 from .production_window import ProductionTest
 from .qr_window import DeviceQr
@@ -259,6 +260,7 @@ class Window(QMainWindow):
         top_row.addWidget(self.phase)
         top_row.addStretch()
         self.scan = button("扫描设备", lambda: self.call("scan"), top_row, primary=True)
+        self.exhibition_btn = button("展会展示", self.open_exhibition, top_row)
         self.tests_btn = button("功能测试", self.open_tests, top_row)
         self.production_btn = button("生产测试", self.open_production, top_row)
         self.qr_btn = button("设备二维码", self.open_qr, top_row)
@@ -473,6 +475,7 @@ class Window(QMainWindow):
         self.tests = FunctionTests(self, self.call)
         self.production = ProductionTest(self, self.call, Path(worker.root) / "test_reports")
         self.qr = DeviceQr(self, Path(worker.root) / "labels")
+        self.exhibition = ExhibitionWindow(self, worker)
         self.debug_menu()
 
         self.audio = QAudioOutput(self)
@@ -485,6 +488,7 @@ class Window(QMainWindow):
         # 绑定 Worker 信号
         worker.devices_snapshot.connect(self.update_devices)
         worker.device_detail.connect(self.update_detail)
+        worker.all_details.connect(self.exhibition.update_all_details)
         worker.lines.connect(self.append_logs)
         worker.problem.connect(self.error)
         worker.recording.connect(self.set_recording)
@@ -520,6 +524,12 @@ class Window(QMainWindow):
         self.qr.show()
         self.qr.raise_()
         self.qr.activateWindow()
+
+    def open_exhibition(self):
+        self.exhibition.update_devices(self.summaries)
+        self.exhibition.show()
+        self.exhibition.raise_()
+        self.exhibition.activateWindow()
 
     def debug_menu(self):
         menu = self.menuBar().addMenu("调试")
@@ -700,6 +710,7 @@ class Window(QMainWindow):
 
         cur = self.summary_map.get(self.current_key, {})
         self.qr.update_devices(summaries, cur.get("device_id", ""))
+        self.exhibition.update_devices(summaries)
         self.production.update_devices(summaries, self.current_key)
         self.enable_actions()
 

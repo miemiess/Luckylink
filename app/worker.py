@@ -22,6 +22,7 @@ from .storage import CANCELLED, DELETED, FAILED, QUEUED, SENDING, Store
 class Worker(QObject):
     devices_snapshot = Signal(list)           # 全部设备摘要列表
     device_detail = Signal(str, dict)         # (key, 当前设备详情快照)
+    all_details = Signal(dict)                # {key: detail} 供展会双手机同时实时刷新
     lines = Signal(list)                      # [(key, prefix, raw, text), ...]
     problem = Signal(str, str)                # (key, 错误或警告说明)
     recording = Signal(bool, list)            # (是否正在录音, 目标设备键列表)
@@ -60,6 +61,7 @@ class Worker(QObject):
             self.max_audio = 2
             self.battery_poll_s = 0  # 0=关闭，否则 >= 30 秒
             self.raw_enabled = False
+            self.exhibition_active = False
             self.scanning = False
             self.ble_lock = asyncio.Lock()
             self.audio_gate = AudioGate(self.max_audio)
@@ -167,6 +169,8 @@ class Worker(QObject):
     def publish(self):
         summaries = [c.summary() for c in self.conns.values()]
         self.devices_snapshot.emit(summaries)
+        if self.exhibition_active:
+            self.all_details.emit({c.key: c.detail() for c in self.conns.values()})
         conn = self.get_conn(self.current_key)
         if conn is not None:
             self.device_detail.emit(conn.key, conn.detail())
@@ -277,6 +281,10 @@ class Worker(QObject):
                 c.apply_settings()
         elif action == "raw":
             self.raw_enabled = bool(args[0])
+            return
+        elif action == "exhibition":
+            self.exhibition_active = bool(args[0])
+            self.changed()
             return
         elif action == "read_battery":
             conn = self.require_ready(args[0] if args else None)
