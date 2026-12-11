@@ -62,8 +62,33 @@ SHOW_LIGHT_MODES = (
 SHOW_RECORD_STOP, SHOW_RECORD_START, SHOW_RECORD_LIMIT = 0, 1, 2
 
 
-def is_showcase_fw(fw) -> bool:
-    return isinstance(fw, str) and fw.endswith("-show")
+class DeviceProfile(NamedTuple):
+    variant: str
+    mic: bool
+    kind: str       # "std" | "show_mic" | "show_no_mic"
+    label: str      # "普通版" | "展示版" | "展会无麦版"
+    is_showcase: bool
+    proxy_mic: bool
+
+
+def parse_device_profile(info) -> DeviceProfile:
+    """从 INFO 字典解析设备类型（缺省 variant='std', mic=True，不依赖 fw 后缀）。"""
+    if not isinstance(info, dict):
+        return DeviceProfile("std", True, "std", "普通版", False, False)
+    raw_variant = info.get("variant")
+    variant = raw_variant if isinstance(raw_variant, str) and raw_variant else "std"
+    raw_mic = info.get("mic")
+    if isinstance(raw_mic, bool):
+        mic = raw_mic
+    elif isinstance(raw_mic, int):
+        mic = bool(raw_mic)
+    else:
+        mic = True
+    if variant == "show":
+        if mic:
+            return DeviceProfile("show", True, "show_mic", "展示版", True, False)
+        return DeviceProfile("show", False, "show_no_mic", "展会无麦版", True, True)
+    return DeviceProfile(variant, mic, "std", "普通版", False, False)
 
 
 def decode_show_light(arg1: int) -> tuple[int, int]:

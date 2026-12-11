@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 
 from . import ble
-from .protocol import is_showcase_fw, main_state_name, status_name
+from .protocol import main_state_name, parse_device_profile, status_name
 from .session import Session
 from .storage import RECEIVING, SENDING
 
@@ -350,6 +350,7 @@ class DeviceConnection:
         s = self.session
         key = self.device_id
         dev = self.worker.db.device(key) if key else {}
+        prof = parse_device_profile(s.info if s and s.info else dev)
         snap = dict(
             key=self.key,
             device_id=key or "",
@@ -364,7 +365,10 @@ class DeviceConnection:
             ready=self.ready,
             handshake=bool(s and s.handshake_done),
             free=self.worker.db.available(key) if key and dev else (0, 0),
-            is_showcase=is_showcase_fw(dev.get("fw")),
+            is_showcase=prof.is_showcase,
+            device_type=prof.label,
+            device_kind=prof.kind,
+            proxy_mic=prof.proxy_mic,
             show_light=dict(s.show_light) if s else {"mode": 0, "color": 0, "period": 0},
             show_loop=bool(s.show_loop) if s else False,
         )

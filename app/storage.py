@@ -4,7 +4,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from .protocol import MIN_PCM, MAX_PCM, crc32, validate_info
+from .protocol import MIN_PCM, MAX_PCM, crc32, parse_device_profile, validate_info
 
 QUEUED, SENDING, SENT, PLAYED, DELETED, FAILED = (
     "排队", "传输中", "在挂坠列表中", "已播放", "已删除", "失败，可续传"
@@ -67,7 +67,8 @@ class Store:
                 self.db.execute("ALTER TABLE device ADD COLUMN list_version INTEGER")
             for col, col_type in (("last_battery_mv", "INTEGER"), ("last_battery_at", "REAL"),
                                   ("last_battery_state", "TEXT"), ("last_battery_status", "INTEGER"),
-                                  ("next_proxy_clip_id", "INTEGER DEFAULT 1000001")):
+                                  ("next_proxy_clip_id", "INTEGER DEFAULT 1000001"),
+                                  ("variant", "TEXT DEFAULT 'std'"), ("mic", "INTEGER DEFAULT 1")):
                 if col not in device_columns:
                     self.db.execute(f"ALTER TABLE device ADD COLUMN {col} {col_type}")
             message_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(message)")}
@@ -91,13 +92,15 @@ class Store:
     def register(self, info, address, name):
         validate_info(info, info["protocol"])
         inbox = info.get("inbox", {})
-        self.execute("""INSERT INTO device(device_id,name,fw,last_seen,capacity,slots,address,protocol)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
+        prof = parse_device_profile(info)
+        self.execute("""INSERT INTO device(device_id,name,fw,last_seen,capacity,slots,address,protocol,variant,mic)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET
             name=excluded.name, fw=excluded.fw, last_seen=excluded.last_seen,
             capacity=excluded.capacity, slots=excluded.slots, address=excluded.address,
-            protocol=excluded.protocol""", info["device_id"], name, info.get("fw", "未知"),
+            protocol=excluded.protocol, variant=excluded.variant, mic=excluded.mic""",
+            info["device_id"], name, info.get("fw", "未知"),
             time.time(), inbox.get("capacity_bytes", 0), inbox.get("max_msgs", 8), address,
-            info["protocol"])
+            info["protocol"], prof.variant, int(prof.mic))
 
     def device(self, key):
         rows = self.rows("SELECT * FROM device WHERE device_id=?", key)

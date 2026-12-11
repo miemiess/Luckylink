@@ -10,7 +10,7 @@ from .audio import Recorder
 from .link import Link, Rejected
 from .protocol import (
     MIN_PCM, RATE, SHOW_QUERY, SHOW_RECORD_LIMIT, SHOW_RECORD_START, SHOW_RECORD_STOP,
-    Kind, Op, crc32, decode_show_light, is_showcase_fw, main_state_name, status_name, wav_header,
+    Kind, Op, crc32, decode_show_light, main_state_name, parse_device_profile, status_name, wav_header,
 )
 from .storage import (
     ABSENT, COMPLETE, DELETED, FAILED, PAUSED, PLAYED, PLAYING, QUEUED, RECEIVING, SENDING, SENT,
@@ -64,8 +64,16 @@ class Session:
         self.on_test = None
 
     @property
+    def profile(self):
+        return parse_device_profile(self.info)
+
+    @property
     def is_showcase(self):
-        return is_showcase_fw(self.info.get("fw"))
+        return self.profile.is_showcase
+
+    @property
+    def use_proxy_mic(self):
+        return self.profile.proxy_mic
 
     @property
     def is_idle(self):
@@ -370,6 +378,8 @@ class Session:
         self.status["bits"] = (self.status.get("bits", 0) & ~255) | (code & 255)
 
     def _handle_show_record(self, e):
+        if not self.use_proxy_mic:
+            return
         seq, action, duration_ms = e.obj, e.a, e.b
         if action == SHOW_RECORD_START:
             if self._proxy_recorder is not None:

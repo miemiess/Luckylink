@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 from app import ble
 from app.protocol import (
     SHOW_QUERY, SHOW_RECORD_LIMIT, SHOW_RECORD_START, SHOW_RECORD_STOP,
-    Kind, Op, control, decode_show_light, decode_show_record, event, is_showcase_fw,
+    Kind, Op, control, decode_show_light, decode_show_record, event, parse_device_profile,
 )
 from app.session import Session
 from app.storage import COMPLETE, DELETED, FAILED, SENT, Store
@@ -19,11 +19,33 @@ from app.worker import Worker
 from test_session import Board, KEY, PCM
 
 
-def test_showcase_protocol_encode_and_decode():
-    assert is_showcase_fw("0.2.1-show") is True
-    assert is_showcase_fw("0.2.1") is False
-    assert is_showcase_fw(None) is False
+def test_parse_device_profile_pure_function():
+    # 1) 缺字段（普通固件，即便 fw 带 -show 后缀也不能靠 fw 判断）
+    p_missing = parse_device_profile({"protocol": 2, "fw": "0.2.1-show"})
+    assert (p_missing.variant, p_missing.mic, p_missing.kind, p_missing.is_showcase, p_missing.proxy_mic) == (
+        "std", True, "std", False, False
+    )
+    assert p_missing.label == "普通版"
 
+    p_none = parse_device_profile(None)
+    assert p_none.kind == "std" and not p_none.is_showcase and not p_none.proxy_mic
+
+    # 2) 展示版有麦克风（variant="show", mic=true）
+    p_show_mic = parse_device_profile({"protocol": 2, "fw": "0.2.1-show", "variant": "show", "mic": True})
+    assert (p_show_mic.variant, p_show_mic.mic, p_show_mic.kind, p_show_mic.is_showcase, p_show_mic.proxy_mic) == (
+        "show", True, "show_mic", True, False
+    )
+    assert p_show_mic.label == "展示版"
+
+    # 3) 展会无麦克风版（variant="show", mic=false）
+    p_no_mic = parse_device_profile({"protocol": 2, "fw": "0.2.1-show", "variant": "show", "mic": False})
+    assert (p_no_mic.variant, p_no_mic.mic, p_no_mic.kind, p_no_mic.is_showcase, p_no_mic.proxy_mic) == (
+        "show", False, "show_no_mic", True, True
+    )
+    assert p_no_mic.label == "展会无麦版"
+
+
+def test_showcase_protocol_encode_and_decode():
     # SHOW_LIGHT 0x55 编码：呼吸 0xFF8800 周期 2000ms
     f_light = control(2, Op.SHOW_LIGHT, 5, 0, 3, 0xFF8800, 2000)
     assert struct.unpack("<BBHIIII", f_light) == (2, 0x55, 5, 0, 3, 0xFF8800, 2000)
@@ -44,10 +66,13 @@ def test_showcase_protocol_encode_and_decode():
 
 
 class ShowcaseBoard(Board):
-    """模拟 0.2.1-show 固件，支持 SHOW_LIGHT / SHOW_MODE / 模拟 NO_SPACE 与删除腾空间。"""
+    """模拟展示版固件，支持 SHOW_LIGHT / SHOW_MODE / 模拟 NO_SPACE 与删除腾空间。"""
 
-    def __init__(self, fw="0.2.1-show", light_mode=3, light_color=0x112233, loop_mode=1):
+    def __init__(self, variant="show", mic=False, fw="0.2.1-show",
+                 light_mode=3, light_color=0x112233, loop_mode=1):
         super().__init__()
+        self.variant = variant
+        self.mic = mic
         self.fw = fw
         self.light_mode = light_mode
         self.light_color = light_color
@@ -59,7 +84,7 @@ class ShowcaseBoard(Board):
         ver, op, tx, obj, a, b, c = struct.unpack("<BBHIIII", frame)
         if op == Op.SHOW_LIGHT:
             self.frames.append(frame)
-            if not is_showcase_fw(self.fw):
+            if self.variant != "show":
                 self.emit(Kind.RESULT, tx, op, 0, 13)
                 return
             if a != SHOW_QUERY:
@@ -71,7 +96,7 @@ class ShowcaseBoard(Board):
             return
         if op == Op.SHOW_MODE:
             self.frames.append(frame)
-            if not is_showcase_fw(self.fw):
+            if self.variant != "show":
                 self.emit(Kind.RESULT, tx, op, 0, 13)
                 return
             if a != SHOW_QUERY:
@@ -103,7 +128,7 @@ def test_no_space_evicts_oldest_non_default_then_stops_when_only_defaults_left(t
     """NO_SPACE 时优先删除最早的非默认留言再重试；若只剩默认音频仍放不下则失败提示。"""
     async def scenario():
         db = Store(tmp_path)
-        db.register(dict(protocol=2, device_id=KEY, fw="0.2.1-show", rx_audio=True,
+        db.register(dict(protocol=2, device_id=KEY, fw="0.2.1-show", variant="show", mic=False, rx_audio=True,
                          inbox={"capacity_bytes": 960000, "max_msgs": 8}), "AA:BB", "LuckyLink-CACA")
         board = ShowcaseBoard()
         board.max_remote_msgs = 2
@@ -112,14 +137,12 @@ def test_no_space_evicts_oldest_non_default_then_stops_when_only_defaults_left(t
         errors = []
         s = Session(board, db, KEY, 2, lambda *_: None, lambda *_: None, lambda: None,
                     on_error=errors.append)
-        s.info = {"fw": "0.2.1-show"}
+        s.info = {"fw": "0.2.1-show", "variant": "show", "mic": False}
         await board.subscribe(s.link.notification, s.audio)
-        # 先把 10 标为默认音频、20 标为普通留言并同步 playlist
         db.execute("INSERT INTO message VALUES(?,?,?,0,NULL,?,?,NULL,NULL,1)", KEY, 10, len(PCM), len(PCM), SENT)
         db.execute("INSERT INTO message VALUES(?,?,?,0,NULL,?,?,NULL,NULL,0)", KEY, 20, len(PCM), len(PCM), SENT)
         db.reconcile(KEY, {10: (len(PCM), 1, 0), 20: (len(PCM), 1, 1)}, 1)
 
-        # 下发一条新的默认音频 #30：挂坠满(2/2) -> 自动删非默认 #20 -> 重试成功！
         id_30 = db.enqueue(KEY, PCM, minimum_id=30, is_default=True, allow_evict=True)
         assert await s.drain_one() is True
         assert board.deleted_ids == [20]
@@ -128,14 +151,12 @@ def test_no_space_evicts_oldest_non_default_then_stops_when_only_defaults_left(t
             "state": SENT, "is_default": 1
         }
 
-        # 现在挂坠里只剩默认音频 #10 和 #30（2/2 满），再下发新留言 #40 -> 不得删除默认音频，报错 FAILED
         id_40 = db.enqueue(KEY, PCM, minimum_id=40, is_default=False, allow_evict=True)
         assert await s.drain_one() is False
-        assert board.deleted_ids == [20]  # 没有删 10 或 30
+        assert board.deleted_ids == [20]
         assert db.rows("SELECT state FROM message WHERE device_id=? AND msg_id=?", KEY, id_40)[0]["state"] == FAILED
         assert any("仅剩默认音频" in e for e in errors)
 
-        # 循环模式下 PLAYBACK_FINISHED(COMPLETE=0) 不把 #10 标为已播放/已删除
         s.show_loop = True
         board.emit(Kind.PLAYBACK_FINISHED, 10, 1000, 0)
         assert db.rows("SELECT state FROM message WHERE device_id=? AND msg_id=?", KEY, 10)[0]["state"] == SENT
@@ -144,8 +165,8 @@ def test_no_space_evicts_oldest_non_default_then_stops_when_only_defaults_left(t
     asyncio.run(scenario())
 
 
-def test_proxy_recording_crop_fake_upload_and_disconnect_discard(tmp_path):
-    """电脑代录：正常按 arg1 裁剪保存 WAV（带 proxy 标记和独立编号）；<300ms 丢弃；断线丢弃；麦克风失败报错。"""
+def test_proxy_recording_only_enabled_when_mic_false(tmp_path):
+    """mic=True 的展示版不启用电脑代录；只有 variant='show' 且 mic=False 才启用代录。"""
     class FakeRecorder:
         def __init__(self, pcm_bytes):
             self.pcm = pcm_bytes
@@ -160,21 +181,34 @@ def test_proxy_recording_crop_fake_upload_and_disconnect_discard(tmp_path):
 
     async def scenario():
         db = Store(tmp_path)
-        db.register(dict(protocol=2, device_id=KEY, fw="0.2.1-show", rx_audio=True,
+        db.register(dict(protocol=2, device_id=KEY, fw="0.2.1-show", variant="show", mic=True, rx_audio=True,
                          inbox={"capacity_bytes": 960000, "max_msgs": 8}), "AA:BB", "LuckyLink-CACA")
-        board = ShowcaseBoard()
-        errors = []
+        board = ShowcaseBoard(variant="show", mic=True)
+        recorder_calls = []
         raw_pcm = bytes(range(256)) * 250  # 64000 bytes = 2.0s
-        s = Session(board, db, KEY, 2, lambda *_: None, lambda *_: None, lambda: None,
-                    on_error=errors.append, recorder_factory=lambda: FakeRecorder(raw_pcm))
-        s.info = {"fw": "0.2.1-show"}
-        s.proxy_fake_speed = 0.0  # 测试跳过等待
-        await board.subscribe(s.link.notification, s.audio)
 
-        # 1) START -> 主状态变为 RECORDING(2) -> STOP(1000ms = 32000B) -> 裁剪保存 WAV
+        def make_rec():
+            recorder_calls.append(1)
+            return FakeRecorder(raw_pcm)
+
+        errors = []
+        s = Session(board, db, KEY, 2, lambda *_: None, lambda *_: None, lambda: None,
+                    on_error=errors.append, recorder_factory=make_rec)
+        # 1) variant="show" + mic=True -> 不监听电脑麦克风，忽略 SHOW_RECORD
+        s.info = {"fw": "0.2.1-show", "variant": "show", "mic": True}
+        s.proxy_fake_speed = 0.0
+        await board.subscribe(s.link.notification, s.audio)
         board.emit(Kind.SHOW_RECORD, 1, SHOW_RECORD_START, 0)
-        assert (s.status["bits"] & 255) == 2
         board.emit(Kind.SHOW_RECORD, 1, SHOW_RECORD_STOP, 1000)
+        assert recorder_calls == []
+        assert db.rows("SELECT * FROM clip WHERE device_id=?", KEY) == []
+
+        # 2) variant="show" + mic=False -> 启用代录，按 arg1 裁剪并保存 WAV
+        s.info = {"fw": "0.2.1-show", "variant": "show", "mic": False}
+        board.emit(Kind.SHOW_RECORD, 2, SHOW_RECORD_START, 0)
+        assert len(recorder_calls) == 1
+        assert (s.status["bits"] & 255) == 2
+        board.emit(Kind.SHOW_RECORD, 2, SHOW_RECORD_STOP, 1000)
         assert s._proxy_task is not None
         await s._proxy_task
         clips = db.rows("SELECT * FROM clip WHERE device_id=?", KEY)
@@ -186,24 +220,24 @@ def test_proxy_recording_crop_fake_upload_and_disconnect_discard(tmp_path):
         assert c["total_bytes"] == 32000
         assert Path(c["wav_path"]).is_file() and Path(c["wav_path"]).stat().st_size == 32000 + 44
 
-        # 2) < 300ms 丢弃
-        board.emit(Kind.SHOW_RECORD, 2, SHOW_RECORD_START, 0)
-        board.emit(Kind.SHOW_RECORD, 2, SHOW_RECORD_STOP, 200)
+        # 3) < 300ms 丢弃
+        board.emit(Kind.SHOW_RECORD, 3, SHOW_RECORD_START, 0)
+        board.emit(Kind.SHOW_RECORD, 3, SHOW_RECORD_STOP, 200)
         assert len(db.rows("SELECT * FROM clip WHERE device_id=?", KEY)) == 1
 
-        # 3) 假上传期间断线 -> 丢弃不保存
+        # 4) 假上传期间断线 -> 丢弃不保存
         s.proxy_fake_speed = 1.0
-        board.emit(Kind.SHOW_RECORD, 3, SHOW_RECORD_START, 0)
-        board.emit(Kind.SHOW_RECORD, 3, SHOW_RECORD_STOP, 1000)
+        board.emit(Kind.SHOW_RECORD, 4, SHOW_RECORD_START, 0)
+        board.emit(Kind.SHOW_RECORD, 4, SHOW_RECORD_STOP, 1000)
         await asyncio.sleep(0.05)
         s.cleanup_proxy()
         with pytest.raises(asyncio.CancelledError):
             await s._proxy_task
         assert len(db.rows("SELECT * FROM clip WHERE device_id=?", KEY)) == 1
 
-        # 4) 麦克风不可用时明确报错
+        # 5) 麦克风不可用时明确报错
         s._recorder_factory = lambda: (_ for _ in ()).throw(RuntimeError("No microphone"))
-        board.emit(Kind.SHOW_RECORD, 4, SHOW_RECORD_START, 0)
+        board.emit(Kind.SHOW_RECORD, 5, SHOW_RECORD_START, 0)
         assert any("麦克风不可用" in e for e in errors)
         db.db.close()
 
@@ -211,7 +245,7 @@ def test_proxy_recording_crop_fake_upload_and_disconnect_discard(tmp_path):
 
 
 def test_showcase_ui_visibility_and_handshake_query(tmp_path, monkeypatch):
-    """fw='-show' 时握手查询 0x55/0x56 并显示展示 Tab；普通固件隐藏展示 Tab 且不发查询。"""
+    """variant=='show' 时握手查询 0x55/0x56、显示展示 Tab 并在设备信息处显示类型。"""
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
 
@@ -219,14 +253,15 @@ def test_showcase_ui_visibility_and_handshake_query(tmp_path, monkeypatch):
 
     class ShowTransport(ShowcaseBoard):
         def __init__(self, device, disconnected):
-            super().__init__(fw="0.2.1-show", light_mode=3, light_color=0x00FF88, loop_mode=1)
+            super().__init__(variant="show", mic=False, fw="0.2.1-show",
+                             light_mode=3, light_color=0x00FF88, loop_mode=1)
             self.client = self
             self.disconnected = disconnected
             boards.append(self)
 
         async def info(self, version):
-            return dict(protocol=2, device_id=KEY, fw=self.fw, rx_audio=True,
-                        inbox={"capacity_bytes": 960000, "max_msgs": 8})
+            return dict(protocol=2, device_id=KEY, fw=self.fw, variant=self.variant, mic=self.mic,
+                        rx_audio=True, inbox={"capacity_bytes": 960000, "max_msgs": 8})
 
         async def disconnect(self):
             self.disconnected.set()
@@ -253,12 +288,11 @@ def test_showcase_ui_visibility_and_handshake_query(tmp_path, monkeypatch):
         worker.call("connect", "11:22:33:44:55:66").result(timeout=5)
         wait_until(lambda: window.snap.get("ready") and window.tabs.isTabVisible(window.showcase_tab_idx))
 
-        # 握手后自动查询并回填灯效与循环模式
+        assert "展会无麦版" in window.identity.text()
         assert window.show_light_mode.currentData() == 3
         assert window.show_color == 0x00FF88
         assert window.show_loop_chk.isChecked() is True
 
-        # 改动灯效立即发送 SHOW_LIGHT
         window.show_light_mode.setCurrentIndex(4)  # BLINK
         wait_until(lambda: boards[0].light_mode == 4)
     finally:

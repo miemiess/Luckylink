@@ -17,7 +17,7 @@ from .connection import AudioGate, DeviceConnection, describe, format_battery
 from .link import Rejected
 from .protocol import (
     RGB_DEFAULT_MS, RGB_PERIOD_MS, SHOW_PERIOD_MS, Op, decode_show_light,
-    is_showcase_fw, main_state_name, status_name,
+    main_state_name, parse_device_profile, status_name,
 )
 from .storage import CANCELLED, DELETED, FAILED, QUEUED, SENDING, Store
 
@@ -754,7 +754,7 @@ class Worker(QObject):
 
     def queue_pcm(self, conn: DeviceConnection, pcm: bytes, is_default: bool = False):
         dev = self.db.device(conn.device_id) if conn.device_id else {}
-        allow_evict = is_showcase_fw(dev.get("fw")) and (
+        allow_evict = parse_device_profile(dev).is_showcase and (
             self.db.earliest_non_default_in_playlist(conn.device_id) is not None
         )
         ident = self.db.enqueue(

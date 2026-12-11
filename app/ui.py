@@ -787,8 +787,10 @@ class Window(QMainWindow):
             self.dev_title.setText(name)
             self.dev_phase.setText(snap["phase"])
             self.dev_phase.setObjectName("badge" if snap.get("ready") else "badgeOff")
+            dtype = snap.get("device_type") or ""
+            dtype_part = f"  ·  {dtype}" if dtype else ""
             self.identity.setText(
-                f"ID {dev.get('device_id') or '—'}  ·  固件 {dev.get('fw', '—')}  ·  MTU {snap['mtu'] or '—'}"
+                f"ID {dev.get('device_id') or '—'}  ·  固件 {dev.get('fw', '—')}{dtype_part}  ·  MTU {snap['mtu'] or '—'}"
             )
             bits = snap["status"].get("bits")
             self.metrics.setText(f"电压：{snap.get('battery_text', '未读取')}    主状态：{main_state_name(bits)}")
