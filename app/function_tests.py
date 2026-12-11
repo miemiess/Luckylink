@@ -3,7 +3,7 @@
 新增一项测试：
 1. 继承 Section，设置 name（与 Worker.function_test 的名字一致）和 title，在 build() 里放控件；
 2. 在 FunctionTests.SECTIONS 里加入这个类；
-3. 在 Worker.action 里加对应动作，用 function_test(name, 协程) 包装，结果会回到该区块。
+3. 在 Worker.action 里加对应动作，用 function_test(key, name, 协程) 包装，结果会回到该区块。
 """
 from datetime import datetime
 
@@ -88,14 +88,30 @@ class RgbTest(Section):
         row.addStretch()
 
 
+class BatteryTest(Section):
+    name = "battery"
+    title = "电池电压读取（READ_BATTERY 0x54）"
+
+    def build(self):
+        self.note("按需读取一次已校准电池电压（mV），只读，不改变挂坠电量状态或灯效。"
+                  "录音、播放或接收留言期间读到的是带载电压，会偏低；"
+                  "读数超出 2500～4500 mV 时固件返回 IO_ERROR(10) 并附带原始读数，不支持时返回 UNSUPPORTED(13)。")
+        row = self.row()
+        self.read_btn = self.button("读取电池电压", lambda: self.run("battery_test"), row, True)
+        row.addStretch()
+
+
 class FunctionTests(QDialog):
-    SECTIONS = (RgbTest,)
+    SECTIONS = (RgbTest, BatteryTest)
 
     def __init__(self, parent, call):
         super().__init__(parent)
+        self._raw_call = call
+        self.target_key = ""
+        self.target_name = ""
         self.setWindowTitle("功能测试")
         self.setModal(False)
-        self.resize(560, 360)
+        self.resize(580, 440)
         layout = QVBoxLayout(self)
         self.hint = QLabel()
         layout.addWidget(self.hint)
@@ -110,7 +126,7 @@ class FunctionTests(QDialog):
         column.setContentsMargins(0, 0, 0, 0)
         self.sections = {}
         for cls in self.SECTIONS:
-            section = cls(call)
+            section = cls(self._call_target)
             self.sections[cls.name] = section
             column.addWidget(section)
         column.addStretch()
@@ -118,13 +134,23 @@ class FunctionTests(QDialog):
         layout.addWidget(scroll, 1)
         self.set_ready(False)
 
-    def set_ready(self, ready):
-        self.hint.setText("已连接，可执行测试；结果同时写入主窗口通信日志。" if ready
-                          else "请先连接挂坠并等待同步完成。")
+    def _call_target(self, action, *args):
+        if self.target_key:
+            return self._raw_call(action, self.target_key, *args)
+        return self._raw_call(action, *args)
+
+    def set_ready(self, ready, key="", name=""):
+        self.target_key = key or ""
+        self.target_name = name or ""
+        label = f"当前设备：{name} · " if name else ""
+        self.hint.setText(f"{label}已就绪，可执行测试；结果同时写入主窗口通信日志。" if ready
+                          else f"{label}请先选择并连接一台挂坠，等待同步完成。")
         self.hint.setStyleSheet(f"color:{'#13594f' if ready else '#9a5b00'}")
         for section in self.sections.values():
             section.set_ready(ready)
 
-    def show_result(self, name, ok, text):
+    def show_result(self, key, name, ok, text):
+        if self.target_key and key and key != self.target_key:
+            return
         if name in self.sections:
             self.sections[name].show_result(ok, text)

@@ -65,6 +65,10 @@ class Store:
             device_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(device)")}
             if "list_version" not in device_columns:
                 self.db.execute("ALTER TABLE device ADD COLUMN list_version INTEGER")
+            for col, col_type in (("last_battery_mv", "INTEGER"), ("last_battery_at", "REAL"),
+                                  ("last_battery_state", "TEXT"), ("last_battery_status", "INTEGER")):
+                if col not in device_columns:
+                    self.db.execute(f"ALTER TABLE device ADD COLUMN {col} {col_type}")
             message_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(message)")}
             if "replaces_id" not in message_columns:
                 self.db.execute("ALTER TABLE message ADD COLUMN replaces_id INTEGER")
@@ -90,7 +94,13 @@ class Store:
             info["protocol"])
 
     def device(self, key):
-        return self.rows("SELECT * FROM device WHERE device_id=?", key)[0]
+        rows = self.rows("SELECT * FROM device WHERE device_id=?", key)
+        return rows[0] if rows else {}
+
+    def save_battery(self, key, mv, status_code, main_state, read_at=None):
+        self.execute("""UPDATE device SET last_battery_mv=?, last_battery_at=?,
+            last_battery_state=?, last_battery_status=? WHERE device_id=?""",
+            mv, time.time() if read_at is None else read_at, main_state, status_code, key)
 
     def hello(self, key, e):
         return self.execute("INSERT OR IGNORE INTO hello VALUES(?,?,?,?,?)",

@@ -35,6 +35,7 @@ class Op(IntEnum):
     TEST_MODE = 0x51  # 生产测试：obj=UNIX 时间；arg0=1 进入 / 0 退出 / 2 退出并恢复出厂；arg1=结果；arg2=不通过位图
     TEST_RUN = 0x52   # obj=测试项，arg0..2=参数；测完发 TEST_REPORT
     TEST_STOP = 0x53  # 中止当前测试项
+    READ_BATTERY = 0x54  # 诊断：按需读取电池电压，COMMAND_RESULT.arg1 返回 mV（或 IO_ERROR 时返回超范围读数/0）
     OTA_BEGIN = 0x60
     OTA_COMMIT = 0x61
     OTA_ABORT = 0x62
@@ -43,6 +44,15 @@ class Op(IntEnum):
 
 RGB_DEFAULT_MS = 3000
 RGB_PERIOD_MS = (500, 60000)
+BATTERY_MV_RANGE = (2500, 4500)
+MAIN_STATES = ("启动", "空闲", "录音中", "收尾中", "录音待传", "上传中", "故障")
+
+
+def main_state_name(bits):
+    if bits is None:
+        return "—"
+    main = bits & 255
+    return MAIN_STATES[main] if main < len(MAIN_STATES) else f"未知({main})"
 
 
 class Kind(IntEnum):

@@ -59,3 +59,22 @@ def test_crc_and_wave():
 def test_invalid(fn, args):
     with pytest.raises(ValueError):
         fn(*args)
+
+
+def test_read_battery_control_and_results():
+    # 文档 6.1 帧示例（tx_id 12）
+    frame = control(2, Op.READ_BATTERY, 12)
+    assert frame == bytes.fromhex("02 54 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00")
+
+    ok_raw = struct.pack("<BBBBIIII", 2, Kind.RESULT, 0, 0, 1, 12, Op.READ_BATTERY, 3950)
+    ev_ok = event(ok_raw, 2)
+    assert (ev_ok.kind, ev_ok.status, ev_ok.obj, ev_ok.a, ev_ok.b) == (Kind.RESULT, 0, 12, Op.READ_BATTERY, 3950)
+
+    unsup_raw = struct.pack("<BBBBIIII", 2, Kind.RESULT, 0, 13, 2, 13, Op.READ_BATTERY, 0)
+    ev_unsup = event(unsup_raw, 2)
+    assert (ev_unsup.status, ev_unsup.b) == (13, 0)
+
+    io_raw = struct.pack("<BBBBIIII", 2, Kind.RESULT, 0, 10, 3, 14, Op.READ_BATTERY, 4820)
+    ev_io = event(io_raw, 2)
+    assert (ev_io.status, ev_io.b) == (10, 4820)
+

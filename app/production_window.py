@@ -1,14 +1,16 @@
-"""生产测试窗口：按顺序测试挂坠全部硬件，人工项在“操作提示”区确认，结束时保存报告。
+"""生产测试窗口：按顺序测试单台挂坠全部硬件，人工项在“操作提示”区确认，结束时保存报告。
 
+多设备模式下一次只测一台：打开时选定目标设备，测试期间仅暂停该设备的自动上下行，其余设备照常工作。
 测试项和门限在 production_test.py；本文件只负责显示和把操作员的选择交回后台。
 """
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+    QVBoxLayout,
 )
 
 from .production_test import ERROR, FAIL, NA, PASS, SKIP, STEPS
@@ -23,12 +25,19 @@ class ProductionTest(QDialog):
         super().__init__(parent)
         self.call, self.report_dir = call, Path(report_dir)
         self.ready = self.running = self.has_results = self.number_active = False
+        self.devices_map = {}
+        self.target_key = ""
         self.setWindowTitle("生产测试")
         self.setModal(False)
         self.resize(1080, 760)
         layout = QVBoxLayout(self)
 
         head = QHBoxLayout()
+        head.addWidget(QLabel("目标设备"))
+        self.target_combo = QComboBox()
+        self.target_combo.setMinimumWidth(240)
+        self.target_combo.currentIndexChanged.connect(self._on_target_changed)
+        head.addWidget(self.target_combo)
         self.device = QLabel("请先连接挂坠并等待同步完成。")
         head.addWidget(self.device, 1)
         self.overall = QLabel("")
@@ -57,7 +66,7 @@ class ProductionTest(QDialog):
 
         box = QGroupBox("操作提示")
         prompt = QVBoxLayout(box)
-        self.prompt = QLabel("点击“开始测试”。人工确认的项目会在这里提示。")
+        self.prompt = QLabel("点击“开始测试”。人工确认的项目会在这里提示。测试期间仅暂停目标设备的自动收发。")
         self.prompt.setWordWrap(True)
         self.prompt.setFont(QFont("Microsoft YaHei UI", 13))
         prompt.addWidget(self.prompt)
@@ -99,16 +108,48 @@ class ProductionTest(QDialog):
 
     # ---------------- 状态 ----------------
 
-    def set_ready(self, ready, device):
-        self.ready = ready
-        if device:
-            self.device.setText(f"{device.get('name', '—')}    ID {device.get('device_id', '—')}    "
-                                f"固件 {device.get('fw', '—')}    {'已同步' if ready else '未就绪'}")
+    def update_devices(self, summaries, preferred_key=""):
+        self.devices_map = {item["key"]: item for item in summaries}
+        chosen = self.target_key if (self.running or self.has_results) else (self.target_key or preferred_key)
+        if chosen not in self.devices_map and preferred_key in self.devices_map:
+            chosen = preferred_key
+        with QSignalBlocker(self.target_combo):
+            self.target_combo.clear()
+            for item in summaries:
+                label = f"{item['name']}  [{item['short_id']}]  ·  {item['phase']}"
+                self.target_combo.addItem(label, item["key"])
+            idx = self.target_combo.findData(chosen)
+            if idx < 0 and summaries:
+                idx = 0
+            self.target_combo.setCurrentIndex(idx)
+        self.target_key = self.target_combo.currentData() or ""
+        self._refresh_target()
+
+    def select_device(self, key):
+        if self.running or self.has_results:
+            return
+        idx = self.target_combo.findData(key)
+        if idx >= 0:
+            self.target_combo.setCurrentIndex(idx)
+
+    def _on_target_changed(self):
+        self.target_key = self.target_combo.currentData() or ""
+        self._refresh_target()
+
+    def _refresh_target(self):
+        item = self.devices_map.get(self.target_key)
+        self.ready = bool(item and item.get("ready"))
+        if item:
+            self.device.setText(
+                f"ID {item.get('device_id') or '—'}    固件 {item.get('fw', '—')}    "
+                f"{'已就绪' if self.ready else item.get('phase', '未就绪')}"
+            )
         else:
             self.device.setText("请先连接挂坠并等待同步完成。")
         self.update_buttons()
 
     def update_buttons(self):
+        self.target_combo.setEnabled(not self.running and not self.has_results)
         self.start.setEnabled(self.ready and not self.running)
         self.retest.setEnabled(self.ready and not self.running and self.has_results)
         self.stop.setEnabled(self.running)
@@ -152,7 +193,9 @@ class ProductionTest(QDialog):
 
     # ---------------- 后台事件 ----------------
 
-    def on_event(self, event):
+    def on_event(self, key, event):
+        if key and self.target_key and key != self.target_key:
+            return
         kind = event["type"]
         if kind == "reset":
             self.clear_results()
@@ -192,6 +235,9 @@ class ProductionTest(QDialog):
     # ---------------- 操作 ----------------
 
     def run(self, indices):
+        if not self.target_key:
+            self.show_prompt("请先选择一台已就绪的挂坠。", [], None)
+            return
         if not indices:
             self.show_prompt("请至少勾选或选中一项。", [], None)
             return
@@ -199,7 +245,7 @@ class ProductionTest(QDialog):
         self.overall.setText("")
         self.show_prompt("", [], None)
         self.update_buttons()
-        self.call("ptest_start", indices)
+        self.call("ptest_start", self.target_key, indices)
 
     def start_checked(self):
         self.run([row for row in range(len(STEPS))

@@ -14,10 +14,14 @@ class BleTransport:
         self.client = BleakClient(device, disconnected_callback=lambda _: disconnected.set(),
                                   pair=True, timeout=30, services=[SERVICE])
         self.write_limit = 236
+        self.mtu = None
+        self.on_phase = None
 
     async def info(self, version):
         import json
         from .protocol import validate_info
+        if self.on_phase:
+            self.on_phase("连接中")
         await self.client.connect()
         data = await self.client.read_gatt_char(INFO, use_cached=False)
         info = json.loads(data.decode("utf-8"))

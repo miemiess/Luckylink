@@ -1,10 +1,12 @@
 """每次 BLE 连接创建一个 Session。事件分发和所有事务在同一 asyncio 循环内运行。"""
 import asyncio
+import time
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from .link import Link, Rejected
-from .protocol import Kind, Op, crc32, status_name, wav_header
+from .protocol import Kind, Op, crc32, main_state_name, status_name, wav_header
 from .storage import ABSENT, DELETED, FAILED, PAUSED, PLAYED, PLAYING, QUEUED, SENDING, SENT, WAIT_COMMIT
 from .transfers import Busy, Paused, TransferError, commit_clip, download, send_message
 
@@ -12,9 +14,10 @@ from .transfers import Busy, Paused, TransferError, commit_clip, download, send_
 class Session:
     ack_timeout = 2.0
 
-    def __init__(self, transport, db, key, version, log, raw, changed, ready=lambda: None):
+    def __init__(self, transport, db, key, version, log, raw, changed, ready=lambda: None, audio_gate=None):
         self.transport, self.db, self.key, self.version = transport, db, key, version
         self.log, self.raw, self.changed, self.on_ready = log, raw, changed, ready
+        self.audio_gate = audio_gate
         self.link = Link(transport, version, self.event, raw, log)
         self.cmd = self.link.command
         self.window = 8
@@ -35,9 +38,41 @@ class Session:
         self.status = {}
         self.list_lock = asyncio.Lock()
         self.info = {}
+        self.transfer_wait = ""
         # 生产测试：test_mode 时暂停自动上传、下发；测试事件交给 on_test
         self.test_mode = False
         self.on_test = None
+
+    @property
+    def is_idle(self):
+        return (self.synced and not self.test_mode
+                and (self.status.get("bits", 0) & 255) == 1
+                and self.audio_q is None and self.rx_id is None and self.meta is None)
+
+    @asynccontextmanager
+    async def audio_slot(self, label):
+        if self.audio_gate is None:
+            yield
+            return
+        def on_wait(waiting):
+            self.transfer_wait = f"等待带宽（{label}）" if waiting else ""
+            self.changed()
+        async with self.audio_gate.acquire(on_wait=on_wait):
+            yield
+
+    async def read_battery(self):
+        """发送 READ_BATTERY (0x54)，返回结构化结果；仅连接异常向上抛出。"""
+        state = main_state_name(self.status.get("bits"))
+        now = time.time()
+        try:
+            reply = await self.cmd(Op.READ_BATTERY)
+        except Rejected as exc:
+            return dict(ok=False, status=exc.code, status_text=status_name(exc.code),
+                        mv=exc.arg1, main_state=state, read_at=now)
+        self.db.save_battery(self.key, reply.b, 0, state, now)
+        self.changed()
+        return dict(ok=True, status=0, status_text=status_name(0),
+                    mv=reply.b, main_state=state, read_at=now)
 
     def drop(self, direction):
         self.counts[direction] += 1
@@ -179,7 +214,8 @@ class Session:
         ident = meta[0]
         self.pause_requested = False
         try:
-            await download(self, meta)
+            async with self.audio_slot("下载"):
+                await download(self, meta)
             self.meta = None
             await self.cmd(Op.GET_STATUS, until=lambda e: e.kind == Kind.STATUS)
         except (Paused, ValueError, Rejected, OSError) as exc:
@@ -223,7 +259,8 @@ class Session:
         row = rows[0]
         ident = row["msg_id"]
         try:
-            await send_message(self, row)
+            async with self.audio_slot("发送"):
+                await send_message(self, row)
             self.db.execute("""UPDATE message SET state=CASE WHEN state IN (?,?) THEN ? ELSE state END,
                             acked_offset=total_bytes WHERE device_id=? AND msg_id=?""",
                             SENDING, QUEUED, SENT, self.key, ident)

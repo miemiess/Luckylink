@@ -13,7 +13,7 @@ class Transport(Protocol):
 
 
 class Rejected(RuntimeError):
-    def __init__(self, code, opcode=None):
+    def __init__(self, code, opcode=None, arg1=0):
         command = ""
         if opcode is not None:
             try:
@@ -23,6 +23,7 @@ class Rejected(RuntimeError):
         super().__init__("挂坠拒绝" + command + "：" + status_name(code))
         self.code = code
         self.opcode = opcode
+        self.arg1 = arg1
 
 
 class Link:
@@ -95,7 +96,7 @@ class Link:
                 if self.lost.is_set():
                     raise ConnectionError(self.reason)
                 if reply.status:
-                    raise Rejected(reply.status, op)
+                    raise Rejected(reply.status, op, reply.b)
                 if op == Op.PING and reply.b != a:
                     raise ValueError("PING 返回的 nonce 不一致")
                 if self.follow:
