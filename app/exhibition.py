@@ -288,13 +288,15 @@ class PhoneMockup(QWidget):
         root.setSpacing(8)
         root.setAlignment(Qt.AlignmentFlag.AlignHCenter)
 
-        # ---- 手机外框 ----
+        # ---- 手机外框（高度随窗口自适应，不再写死 700px 导致小屏被裁切） ----
         bezel = QFrame()
         bezel.setObjectName("phoneBezel")
-        bezel.setFixedSize(372, 700)
+        bezel.setMinimumSize(320, 460)
+        bezel.setMaximumWidth(400)
+        bezel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         bezel_lay = QVBoxLayout(bezel)
-        bezel_lay.setContentsMargins(10, 10, 10, 10)
-        root.addWidget(bezel, 0, Qt.AlignmentFlag.AlignHCenter)
+        bezel_lay.setContentsMargins(9, 9, 9, 9)
+        root.addWidget(bezel, 1)
 
         screen = QFrame()
         screen.setObjectName("phoneScreen")
@@ -403,15 +405,16 @@ class PhoneMockup(QWidget):
 
         # ---- 手机下方展台控制条（可隐藏） ----
         self.controls_box = QWidget()
-        self.controls_box.setFixedWidth(372)
+        self.controls_box.setMinimumWidth(320)
+        self.controls_box.setMaximumWidth(400)
         ctrl_lay = QVBoxLayout(self.controls_box)
         ctrl_lay.setContentsMargins(2, 0, 2, 0)
-        ctrl_lay.setSpacing(5)
+        ctrl_lay.setSpacing(4)
 
         bind_row = QHBoxLayout()
         bind_row.setSpacing(6)
         self.name_edit = QLineEdit(default_en)
-        self.name_edit.setFixedWidth(96)
+        self.name_edit.setFixedWidth(84)
         self.name_edit.setPlaceholderText("称呼")
         self.name_edit.textChanged.connect(self._on_name_edited)
         bind_row.addWidget(self.name_edit)
@@ -425,10 +428,10 @@ class PhoneMockup(QWidget):
         self.sim_bar = QWidget()
         sim_row = QHBoxLayout(self.sim_bar)
         sim_row.setContentsMargins(0, 0, 0, 0)
-        sim_row.setSpacing(5)
+        sim_row.setSpacing(4)
         for label, fn in (
-            ("♥ 模拟老人问候", self.sim_elder_hello),
-            ("🎙 模拟老人语音", self.sim_elder_voice),
+            ("♥ 老人问候", self.sim_elder_hello),
+            ("🎙 老人语音", self.sim_elder_voice),
             ("✓ 确认问候", self.sim_confirm_hello),
             ("▶ 播完留言", self.sim_finish_voice),
         ):
@@ -437,7 +440,7 @@ class PhoneMockup(QWidget):
             b.clicked.connect(lambda checked=False, f=fn: f())
             sim_row.addWidget(b)
         ctrl_lay.addWidget(self.sim_bar)
-        root.addWidget(self.controls_box, 0, Qt.AlignmentFlag.AlignHCenter)
+        root.addWidget(self.controls_box, 0)
 
         # 录音倒计时器
         self.rec_timer = QTimer(self, interval=200)
@@ -813,12 +816,13 @@ class ExhibitionWindow(QDialog):
     """展会展示主窗口：并排展示两台模拟手机，各自可连真 Charm 或离机模拟。"""
 
     def __init__(self, parent, worker):
-        super().__init__(parent)
+        super().__init__(parent, Qt.WindowType.Window)
         self.worker = worker
         self.setObjectName("exhibitionRoot")
         self.setWindowTitle("LuckyLink · 展会展示模式")
         self.setModal(False)
-        self.resize(1040, 860)
+        self.setMinimumSize(760, 580)
+        self.resize(960, 680)
         self.setStyleSheet(EXHIBITION_STYLE)
         self._temp_wavs = []
         self._playing_target = None     # (phone_id, item_id)
@@ -865,8 +869,8 @@ class ExhibitionWindow(QDialog):
         # 中间双手机舞台
         stage = QWidget()
         stage_lay = QHBoxLayout(stage)
-        stage_lay.setContentsMargins(24, 18, 24, 12)
-        stage_lay.setSpacing(44)
+        stage_lay.setContentsMargins(20, 12, 20, 10)
+        stage_lay.setSpacing(32)
         stage_lay.addStretch(1)
 
         self.phone_left = PhoneMockup("left", "Grandma", "奶奶", worker, self)
@@ -874,7 +878,7 @@ class ExhibitionWindow(QDialog):
         self.phones = (self.phone_left, self.phone_right)
         for p in self.phones:
             p.play_requested.connect(self._toggle_play)
-            stage_lay.addWidget(p)
+            stage_lay.addWidget(p, 1)
         stage_lay.addStretch(1)
         outer.addWidget(stage, 1)
 
@@ -902,6 +906,13 @@ class ExhibitionWindow(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        screen = self.screen()
+        if screen is not None and not self.isFullScreen():
+            avail = screen.availableGeometry()
+            w = min(max(self.width(), 920), int(avail.width() * 0.92))
+            h = min(max(self.height(), 640), int(avail.height() * 0.90))
+            self.resize(w, h)
+            self.move(avail.x() + (avail.width() - w) // 2, avail.y() + (avail.height() - h) // 2)
         self.worker.call("exhibition", True)
 
     def closeEvent(self, event):
