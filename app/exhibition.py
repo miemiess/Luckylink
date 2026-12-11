@@ -5,6 +5,8 @@
 每台手机可独立绑定一台真实 LuckyLink Charm（硬件按键与手机操作双向实时互通），
 也可不连接（离机模拟演示）。支持中/英文切换、全屏展示与隐藏控制栏。
 """
+import math
+import struct
 import tempfile
 import time
 from datetime import datetime
@@ -17,8 +19,23 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from .protocol import wav_header
+from .audio import Recorder
+from .protocol import RATE, wav_header
 from .storage import COMPLETE, DELETED, FAILED, PLAYED, PLAYING, QUEUED, SENDING, SENT
+
+
+def _make_chime_pcm(duration_s=1.0):
+    """生成一段柔和的双音提示 PCM16（用于默认示例语音或无麦克风环境兜底）。"""
+    total = int(RATE * duration_s)
+    samples = []
+    half = total // 2
+    for i in range(total):
+        freq = 523.25 if i < half else 659.25  # C5 -> E5
+        local_i = i if i < half else i - half
+        env = min(1.0, local_i / 400.0) * max(0.0, 1.0 - local_i / max(1, half))
+        val = int(12000 * env * math.sin(2 * math.pi * freq * i / RATE))
+        samples.append(max(-32768, min(32767, val)))
+    return struct.pack(f"<{len(samples)}h", *samples)
 
 # luckylink_app/lib/ui/theme.dart 原生品牌色板
 CHARM_RED = "#C2453F"
@@ -680,6 +697,7 @@ class ExhibitionWindow(QDialog):
         self._seen_hw_events = set()
         self._details_map = {}
         self._temp_wavs = []
+        self._demo_recorder = None
         self._playing_target = None
 
         outer = QVBoxLayout(self)
@@ -786,9 +804,11 @@ class ExhibitionWindow(QDialog):
             p.name_changed.connect(lambda _: self.render_both())
 
         self.audio_out = QAudioOutput(self)
+        self.audio_out.setVolume(1.0)
         self.player = QMediaPlayer(self)
         self.player.setAudioOutput(self.audio_out)
         self.player.playbackStateChanged.connect(self._on_playback_state)
+        self.player.errorOccurred.connect(self._on_playback_error)
 
         self.clock_timer = QTimer(self, interval=15000)
         self.clock_timer.timeout.connect(lambda: self.render_both(force=True))
@@ -816,11 +836,22 @@ class ExhibitionWindow(QDialog):
 
     def closeEvent(self, event):
         self.player.stop()
+        if self._demo_recorder is not None:
+            self._demo_recorder.close()
+            self._demo_recorder = None
         self.worker.call("exhibition", False)
         for p in self._temp_wavs:
             p.unlink(missing_ok=True)
         self._temp_wavs.clear()
         super().closeEvent(event)
+
+    def _write_temp_wav(self, pcm: bytes) -> str:
+        tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        with tmp:
+            tmp.write(wav_header(len(pcm)) + pcm)
+        path = Path(tmp.name)
+        self._temp_wavs.append(path)
+        return str(path)
 
     def toggle_language(self):
         self.lang = "en" if self.lang == "zh" else "zh"
@@ -835,11 +866,12 @@ class ExhibitionWindow(QDialog):
     def reset_demo(self):
         now = time.time()
         self._msg_seq = 10
+        sample_wav = self._write_temp_wav(_make_chime_pcm(1.0))
         self.shared_messages = [
             dict(id="demo_1", sender="left", kind="hello", created_at=now - 180,
                  duration_s=0, state="seen", waited_s=5),
             dict(id="demo_2", sender="right", kind="voice", created_at=now - 90,
-                 duration_s=4, state="heard", play_first=False),
+                 duration_s=1, state="heard", play_first=False, wav_path=sample_wav),
         ]
         self.render_both(force=True, scroll_bottom=True)
 
@@ -885,6 +917,14 @@ class ExhibitionWindow(QDialog):
         peer_phone = self._peer(side)
         if peer_phone.bound_key:
             self.worker.call("record", peer_phone.bound_key)
+            return
+        if self._demo_recorder is not None:
+            self._demo_recorder.close()
+            self._demo_recorder = None
+        try:
+            self._demo_recorder = Recorder()
+        except Exception:
+            self._demo_recorder = None
 
     def _on_talk_finished(self, side, elapsed, play_first):
         sender_phone = self.phones[side]
@@ -903,13 +943,26 @@ class ExhibitionWindow(QDialog):
             self.render_both(scroll_bottom=True)
             return
 
+        rec, self._demo_recorder = self._demo_recorder, None
         if elapsed < 0.35:
+            if rec is not None:
+                rec.close()
             sender_phone.show_toast(I18N[self.lang]["hold_hint"])
             return
+        pcm = None
+        if rec is not None:
+            try:
+                pcm = rec.finish()
+            except Exception:
+                pcm = None
+        if not pcm:
+            pcm = _make_chime_pcm(min(3.0, max(0.8, elapsed)))
+        wav_path = self._write_temp_wav(pcm)
+        dur = max(1, min(30, round(len(pcm) / (RATE * 2))))
         self.shared_messages.append(dict(
             id=self._next_id(), sender=side, kind="voice",
-            created_at=time.time(), duration_s=max(1, min(30, round(elapsed))),
-            state="on_charm", play_first=play_first,
+            created_at=time.time(), duration_s=dur,
+            state="on_charm", play_first=play_first, wav_path=wav_path,
         ))
         self.render_both(scroll_bottom=True)
 
@@ -1055,20 +1108,25 @@ class ExhibitionWindow(QDialog):
         if not wav_path and item.get("pcm_path"):
             pcm_file = Path(item["pcm_path"])
             if pcm_file.is_file():
-                pcm = pcm_file.read_bytes()
-                tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
-                with tmp:
-                    tmp.write(wav_header(len(pcm)) + pcm)
-                wav_path = tmp.name
-                self._temp_wavs.append(Path(wav_path))
+                wav_path = self._write_temp_wav(pcm_file.read_bytes())
         if not wav_path or not Path(wav_path).is_file():
             return
         self._playing_target = target
         for s, p in self.phones.items():
             p.set_playing_item(item["id"] if s == side else None)
         self.render_both(force=True)
+        self.player.stop()
         self.player.setSource(QUrl.fromLocalFile(str(wav_path)))
         self.player.play()
+
+    def _on_playback_error(self, _err, text):
+        if self._playing_target:
+            side = self._playing_target[0]
+            self.phones[side].show_toast(f"播放失败：{text}")
+        self._playing_target = None
+        for p in self.phones.values():
+            p.set_playing_item(None)
+        self.render_both(force=True)
 
     def _on_playback_state(self, state):
         if state != QMediaPlayer.PlaybackState.PlayingState:

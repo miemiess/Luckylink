@@ -37,6 +37,12 @@ def test_exhibition_two_way_offline_family_sync(tmp_path, monkeypatch):
         ex._on_sim_confirm("right")
         assert ex.shared_messages[-1]["state"] == "seen"
 
+        # 右机（孩子）发送一条语音 -> 生成可播放 WAV，两边气泡均支持点击播放
+        ex._on_talk_finished("right", 1.2, False)
+        voice_msg = ex.shared_messages[-1]
+        assert voice_msg["kind"] == "voice"
+        assert voice_msg["wav_path"] and open(voice_msg["wav_path"], "rb").read(4) == b"RIFF"
+
         # 切换英文 -> Grandma / Child
         ex.toggle_language()
         assert ex.phone_left.person_name() == "Grandma"
