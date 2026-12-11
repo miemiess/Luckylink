@@ -319,6 +319,9 @@ class Worker(QObject):
             conn = self.require_v2(key)
             pcm = await asyncio.to_thread(import_wav, Path(path))
             self.queue_pcm(conn, pcm)
+        elif action == "send_pcm":
+            conn = self.require_v2(args[0])
+            self.queue_pcm(conn, args[1])
         elif action == "finish_at_limit":
             if self.recorder is not None and self.recorder is args[0]:
                 self.log("已达到 30 秒，自动结束录音")

@@ -11,37 +11,40 @@ from app.worker import Worker
 from test_multidevice import ADDR_A, ADDR_B, KEY_A, KEY_B, MultiBoard
 
 
-def test_exhibition_offline_simulation_and_language_toggle(tmp_path, monkeypatch):
-    """离机模拟模式：不连接任何 Charm 也能双手机独立演示问候、确认、语音与中英文切换。"""
+def test_exhibition_two_way_offline_family_sync(tmp_path, monkeypatch):
+    """离机模拟：左（奶奶）⇄ 右（孩子）消息实时互通，镜像显示，状态同步，中英文切换。"""
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    app = QApplication.instance() or QApplication([])
+    QApplication.instance() or QApplication([])
     worker = Worker(tmp_path)
     window = Window(worker)
     try:
         window.exhibition_btn.click()
         ex = window.exhibition
         assert ex.isVisible()
-        assert ex.phone_left.bound_key == "" and ex.phone_right.bound_key == ""
-        assert "Demo" in ex.phone_left.chip.text()
+        assert ex.phone_left.person_name() == "奶奶"
+        assert ex.phone_right.person_name() == "孩子"
+        # AppBar 显示对方的名字（符合 FamilyHome 逻辑）
+        assert ex.phone_left.peer_title.text() == "孩子"
+        assert ex.phone_right.peer_title.text() == "奶奶"
 
-        # 左手机发送问候 -> 模拟老人确认；右手机模拟老人发来语音
-        before_l = len(ex.phone_left.sim_items)
+        # 左机（奶奶）发问候 -> 共享消息增加，右机（孩子）点“挂坠按确认”后双方同步变为 seen
+        before = len(ex.shared_messages)
         ex.phone_left.hello_btn.click()
-        assert len(ex.phone_left.sim_items) == before_l + 1
-        assert ex.phone_left.sim_items[-1]["state"] == "waiting"
-        ex.phone_left.sim_confirm_hello()
-        assert ex.phone_left.sim_items[-1]["state"] == "seen"
+        assert len(ex.shared_messages) == before + 1
+        assert ex.shared_messages[-1]["sender"] == "left"
+        assert ex.shared_messages[-1]["state"] == "waiting"
 
-        before_r = len(ex.phone_right.sim_items)
-        ex.phone_right.sim_elder_voice()
-        assert len(ex.phone_right.sim_items) == before_r + 1
+        ex._on_sim_confirm("right")
+        assert ex.shared_messages[-1]["state"] == "seen"
 
-        # 切换中文 & 隐藏/恢复控制栏
+        # 切换英文 -> Grandma / Child
         ex.toggle_language()
-        assert ex.phone_left.elder_lbl.text() == "奶奶"
-        assert ex.phone_right.elder_lbl.text() == "爷爷"
-        assert "打个招呼" in ex.phone_left.hello_btn.text()
+        assert ex.phone_left.person_name() == "Grandma"
+        assert ex.phone_right.person_name() == "Child"
+        assert ex.phone_left.peer_title.text() == "Child"
+        assert ex.phone_right.peer_title.text() == "Grandma"
 
+        # 隐藏/显示展台控制栏
         ex.set_chrome_visible(False)
         assert not ex.stage_bar.isVisible()
         assert ex.restore_btn.isVisible()
@@ -53,8 +56,11 @@ def test_exhibition_offline_simulation_and_language_toggle(tmp_path, monkeypatch
         worker.close()
 
 
-def test_exhibition_dual_real_charms_realtime(tmp_path, monkeypatch):
-    """双真实 Charm 模式：左机连 Charm A、右机连 Charm B，各自双向收发互不串扰。"""
+def test_exhibition_dual_real_charms_two_way_relay(tmp_path, monkeypatch):
+    """双真机互通：左连 Charm A（奶奶），右连 Charm B（孩子）：
+    1) 右机（孩子）点打个招呼 -> 自动向 Charm A（奶奶挂坠）发送 APP_HELLO；
+    2) Charm A（奶奶挂坠）按问候键发 HELLO -> 写入共享流并自动转发 APP_HELLO 给 Charm B（孩子挂坠）。
+    """
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(DeviceConnection, "BACKOFF", (0.15, 0.15, 0.15, 0.15))
@@ -98,17 +104,17 @@ def test_exhibition_dual_real_charms_realtime(tmp_path, monkeypatch):
         ex = window.exhibition
         ex.phone_left.bind_key(KEY_A)
         ex.phone_right.bind_key(KEY_B)
-        wait_until(lambda: "connected" in ex.phone_left.chip.text() and "connected" in ex.phone_right.chip.text())
+        wait_until(lambda: "已连接" in ex.phone_left.chip.text() and "已连接" in ex.phone_right.chip.text())
 
-        # 左手机发 APP_HELLO 给 Charm A
-        ex.phone_left.hello_btn.click()
+        # 1) 右机（孩子）点打个招呼 -> 发往 Charm A（奶奶）
+        ex.phone_right.hello_btn.click()
         wait_until(lambda: any(f[1] == Op.APP_HELLO for f in created[ADDR_A][0].frames))
         assert not any(f[1] == Op.APP_HELLO for f in created[ADDR_B][0].frames)
 
-        # Charm B 按下问候键 -> 只出现在右手机
-        worker.loop.call_soon_threadsafe(created[ADDR_B][0].emit, Kind.HELLO, 99, 1000, 0)
-        wait_until(lambda: any(x["id"] == "h_99" for x in ex.phone_right._build_feed_items()))
-        assert not any(x["id"] == "h_99" for x in ex.phone_left._build_feed_items())
+        # 2) Charm A（奶奶挂坠）按按键 1 发 HELLO -> 进入互通流，并自动转发 APP_HELLO 给 Charm B（孩子挂坠）
+        worker.loop.call_soon_threadsafe(created[ADDR_A][0].emit, Kind.HELLO, 88, 1000, 0)
+        wait_until(lambda: any(m["id"] == f"hw_h_{KEY_A}_88" for m in ex.shared_messages))
+        wait_until(lambda: any(f[1] == Op.APP_HELLO for f in created[ADDR_B][0].frames))
     finally:
         window.exhibition.close()
         window.close()
