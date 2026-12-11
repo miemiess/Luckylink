@@ -57,7 +57,7 @@
    - **ESP-IDF 镜像级**：`esp_ota_end()` 从 Flash 读回整包验证分段 Checksum 与末尾 SHA-256 哈希，任一不符立即 `esp_ota_abort()`，绝不切换 `otadata`。
 5. **Bootloader 自动回滚与双阶段健康确认（`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`）**：
    - 新固件首次启动处于 `ESP_OTA_IMG_PENDING_VERIFY` 状态；
-   - **阶段一（启动门禁）**：若 `bsp_board_init`、分区保护检查、`NVS` 或 `app_controller_start` 任一失败，立即调用 `bsp_ota_boot_guard_fail()` 标记新固件无效并回滚重启至旧槽位；若启动期间发生 Panic/WDT 复位，Bootloader 自动回退旧槽位；
+   - **阶段一（启动门禁）**：若 `bsp_board_init`、分区保护检查、`NVS` 或 `app_controller_start` 任一失败，立即调用 `bsp_ota_boot_guard_fail()` 标记新固件无效并回滚重启至旧槽位；若启动期间发生 Panic/WDT 复位，Bootloader 自动回退旧槽位（任务看门狗超时重启已于 2026-12-11 开启，超时 10 秒，业务控制器任务登记在内）；
    - **阶段二（15 秒浸泡 + APP 确认）**：所有业务任务与 NimBLE 协议栈同步（`ble_service_host_synced()`）且无故障持续运行满 **15 秒**，自动调用 `esp_ota_mark_app_valid_cancel_rollback()` 固化新版本（防止老人手机此时不在蓝牙范围内导致误回滚）；若 APP 在 15 秒内重连，也可发送 `OTA_CONFIRM(arg0=1)` 立即确认，或发送 `OTA_CONFIRM(arg0=0)` 主动回退旧版本。
 
 ---

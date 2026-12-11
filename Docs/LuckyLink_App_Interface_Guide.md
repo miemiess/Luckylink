@@ -134,6 +134,8 @@ The pendant uses LE Secure Connections, "Just Works" (no PIN), with bonding. It 
 | **Paired** | A bond was stored during pairing | Advertises for the owner only. Any other phone that pairs is rejected: its bond is deleted and it is disconnected. Once the bond is stored the pendant stays paired, even if the phone disconnects right away. | Factory reset |
 | **Factory reset** | Elder holds **both buttons for 8 seconds** (also works while recording; the clip being recorded is discarded) | Deletes **all data** (hellos, clip, messages, family hello and results); play mode back to on; sends **FACTORY_RESET (0x90)** if the app is connected; then deletes the bond and disconnects | Goes straight to "unpaired, asleep" |
 
+**Current firmware (deep sleep disabled in the build):** an unpaired charm never sleeps. Powering it on or resetting it with no owner opens the 2-minute pairing window straight away (light blinks blue), with no button press. After a factory reset the charm restarts and likewise opens the pairing window at once. When a window ends without a bond, the charm goes **quiet** (item 7 below: no advertising, light off) instead of sleeping, and any button press opens a new 2-minute window. There is no BOOT-button pairing: SW1 (BOOT) is a strapping pin, read only by the production test.
+
 What this means for the app:
 1. **Onboarding:** tell the user *"Press any button on the charm (the light starts blinking blue), then tap Continue within 2 minutes."* Then scan, connect, and trigger bonding (10.2, 10.3). If the light is not blinking, the charm is asleep or already paired.
 2. A charm that is **already paired to another phone** cannot be taken over. The only way is a factory reset on the charm (both buttons, 8 s).
@@ -591,7 +593,7 @@ Pendant: MSG_STORED(id, size, crc), then playlist push (message at the end)
 |---|---|
 | Button 1 | Press: create a HELLO (stored, sent when connected). While the light **breathes yellow**: confirm the family hello instead. **While button 2 is held for recording: nothing** (it only starts the two-button reset timer). Holding does not repeat. |
 | Button 2 | Short press (< 0.6 s): play item 1, or stop if playing, or "ding" if there is nothing to play. Long press (≥ 0.6 s): record until release (red LED on); max 30 s; under 0.3 s is discarded. |
-| Pairing | Unpaired charm sleeps; any button press wakes it into a 2-minute pairing window (light blinks blue); no bond in time → sleeps again |
+| Pairing | Unpaired charm sleeps; any button press wakes it into a 2-minute pairing window (light blinks blue); no bond in time → sleeps again. Current firmware: opens the window at power-on and goes quiet instead of sleeping (2.4) |
 | Button 1 timing | Acts on **release** (so a two-button hold can be recognized). A two-button hold cancels both buttons' normal functions. |
 | Red LED | On only while the microphone is recording |
 | Status light, highest priority first | 1 error: red blinks ×3 · 2 recording: RGB off (red LED on) · 3 playing: white · 4 HELLO or clip delivered to the app: green 0.3 s · 5 nothing to play: no light, "ding" · 6 family hello waiting: yellow breathing · 7 playlist not empty: yellow blinking · 8 low battery: red breathing · 9 pairing window: blue blinking · 10 not connected: solid blue · 11 connected and idle: off |
@@ -707,7 +709,7 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | `status` | Print the state |
 | `reset` | Factory reset (directly) |
 
-- **Buttons:** button 1 = SW5, button 2 = SW4. An unpaired pendant sleeps; press either button to wake it and open the pairing window. During the current bring-up, deep sleep is disabled in firmware, so an unpaired pendant keeps its pairing window open.
+- **Buttons:** button 1 = SW5, button 2 = SW4. In the current firmware deep sleep is disabled: an unpaired pendant opens its 2-minute pairing window at power-on (light blinks blue); when the window ends it goes quiet (light off, not advertising), and pressing either button opens a new window. Both buttons for 8 s = factory reset, after which it restarts straight into pairing. The BOOT button (SW1) has no pairing function.
 - **Demo walkthrough:** the README's "演示步骤" section (Chinese) lists the end-to-end cases.
 
 ### 11.3 App acceptance checklist

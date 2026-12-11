@@ -31,3 +31,9 @@ CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
 CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
 CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
 CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+
+# 任务看门狗：超时直接重启（出货的挂坠没人看日志，卡死要能自己恢复）。
+# 业务控制器任务登记在看门狗里，每 10 ms 节拍喂一次；它最长的阻塞是恢复出厂（约 4 秒，
+# 含停止录音、通知 APP 和红灯提示），超时取 10 秒留余量。两个核的空闲任务也受监视。
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10

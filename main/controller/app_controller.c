@@ -3,6 +3,7 @@
  *
  * 其他任务（按键、BLE、录音、播放、控制台）只通过 s_queue 投递事件；控制器任务串行处理，
  * 每 10 ms 还会跑一遍各项服务（下行接收、HELLO 重发、发件箱、上传）。
+ * 控制器任务登记在任务看门狗里：卡住超过 CONFIG_ESP_TASK_WDT_TIMEOUT_S 秒芯片重启（sdkconfig.defaults）。
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include "app_priv.h"
 #include "bsp_board.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
@@ -326,12 +328,15 @@ static void dispatch(const app_event_t *event)
 
 static void controller_task(void *arg)
 {
+    /* 业务状态只由本任务修改，它卡死挂坠就失去响应：登记到任务看门狗，超时重启 */
+    if (esp_task_wdt_add(NULL) != ESP_OK) ESP_LOGW(TAG, "controller not watched by task WDT");
     TickType_t last_second = xTaskGetTickCount();
     TickType_t last_snapshot = last_second;
     handle_link_changed();
     update_snapshot();
 
     for (;;) {
+        esp_task_wdt_reset();
         app_event_t event;
         if (xQueueReceive(s_queue, &event, pdMS_TO_TICKS(TICK_MS)) == pdTRUE) dispatch(&event);
 

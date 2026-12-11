@@ -28,13 +28,14 @@
 | 麦克风 | ICS-43434，I2S0（WS GPIO4、BCLK GPIO5、SD GPIO6） |
 | 喇叭 | MAX98357A，I2S1（DIN GPIO7、BCLK GPIO15、LRCLK GPIO16） |
 | USB | Type-C 原生 USB（GPIO19/20）：供电、烧录、日志、调试命令 |
-| Flash | 按 4 MB 配置（正式 PCB 实测 4 MB），不使用 PSRAM |
+| 模组 | ESP32-S3-WROOM-1U-N8R8（2026-12-11 确认），外接天线 |
+| Flash | 按 4 MB 配置（启动日志检测为 4 MB，与 N8R8 标称 8 MB 不符，待复核），不使用 PSRAM |
 
 引脚和电气参数只在 [bsp_board_config.h](components/bsp_board/include/bsp_board_config.h) 里定义。
 
 **暂不启用的功能**（以后再开发）：电量周期采样和深度睡眠已屏蔽（`APP_BAT_AUTO_SAMPLE = 0`、
 `BOARD_DEEP_SLEEP_ENABLED = 0`）。电压只能由 APP 用 BLE 命令 READ_BATTERY（0x54）按需读取，电量状态一直报“未知”，
-不亮低电量灯；未绑定时挂坠不睡眠，一直开放配对；恢复出厂后重启。
+不亮低电量灯；未绑定时挂坠不睡眠，开机直接开放 2 分钟配对，到期进入静默模式（灯灭、不广播），按任一键重新开放；恢复出厂后重启并直接开放配对。
 恢复规范行为时把这两个宏改回 1，详见 [产品板指南](Docs/产品板指南.md) 第 2 节。
 
 ## 编译与烧录
@@ -84,6 +85,7 @@ python tools/luckylink_app.py
 | `--send-tone 3000` | 下发一段 3 秒测试音留言（可重复） |
 | `--send-list send/messages.json` | 按清单依次下发 [send/](send/) 里的测试音频（由 `tools/make_test_audio.py` 生成） |
 | `--play-mode on/off` | 设置挂坠按键2短按播放开关 |
+| `--battery` | 连接后即时读一次电池电压（READ_BATTERY 0x54） |
 | `--rainbow on/off/毫秒` | RGB 灯彩虹色循环测试（RGB_TEST 0x50）：`on` 一圈 3 秒，或给一圈的毫秒数 500..60000，`off` 停止 |
 | `--move ID 位置` | 把留言移到播放列表第几位（从 1 开始，带列表版本号，可重复） |
 | `--delete ID` / `--clear-list` | 删除某条留言 / 清空播放列表 |
@@ -131,7 +133,10 @@ python tools/luckylink_app.py
 | `inbox` | 按顺序打印播放列表和版本号 |
 | `fh 300` | 待确认的家人问候计时快进 300 秒（`fh 43200` 直接触发 12 小时超时） |
 | `factory` | 模拟两键同时按住 8 秒（恢复出厂） |
+| `quiet` | 模拟两键按住 5.5 秒后松开（静默模式：灯灭、不广播，任一键唤醒） |
 | `status` | 打印当前状态 |
+| `bat` / `bat cal <万用表mV>` / `bat reset` | 即时读一次电池电压 / 用万用表读数校准 / 清除校准 |
+| `uid` | 打印设备 ID（`LUCKYLINK_UID=<32 位 hex>`，与 INFO.device_id 相同），二维码工具用 |
 | `ota` / `ota confirm` / `ota rollback` | 查看双 OTA 分区与回滚状态 / 确认当前固件有效 / 手动回退旧槽位 |
 | `rainbow [毫秒]` / `rainbow off` | RGB 灯彩虹色循环 / 停止（与 APP 的 RGB_TEST 命令相同） |
 | `reset` | 直接恢复出厂：清空问候、录音、留言和绑定 |
@@ -143,7 +148,7 @@ python tools/luckylink_app.py
 1. **驱动**：来自 ESP32S3_Luca_BSP 库，按硬件型号命名（`ws2812`、`ics43434`、`max98357a`、`esp32s3_key` 等），
    版本锁定在 [components/bsp_board/idf_component.yml](components/bsp_board/idf_component.yml)，
    编译时由组件管理器下载到 `managed_components/`（不提交），解析结果记在 `dependencies.lock`（提交）；
-2. **板级**：`components/bsp_board` 是本工程唯一的本地组件，只放引脚表和装配；
+2. **板级**：本地组件有两个：`components/bsp_board` 只放引脚表和装配；`components/bsp_ota` 是 OTA 的分区保护和刷写；
 3. **业务**：`main/`。只 include `bsp_board.h`，用 `bsp_board()` 拿到设备句柄再调用库函数，
    不直接调用 ESP-IDF 外设驱动，也不出现引脚。
 
@@ -162,7 +167,8 @@ main/                       业务层
   transfer/                 audio_transfer（上行分包、窗口、重传）、rx_transfer（下行接收、RX_ACK、续传）
   controller/               业务控制器（唯一的业务状态拥有者），按职责拆分，见 app_priv.h
   console/                  串口调试命令
-tools/luckylink_app.py      电脑端演示程序
+tools/luckylink_app.py      电脑端演示程序（命令行版 APP）
+tools/device_qr_gui.pyw     经 Type-C 串口读设备 ID、生成配对二维码标签（命令行版 make_device_qr.py）
 Docs/                       开发规范、APP 接口指南、原理图说明、产品板指南
 ```
 
@@ -173,13 +179,14 @@ Docs/                       开发规范、APP 接口指南、原理图说明、
 
 | 任务 | 优先级 | 职责 |
 |---|---|---|
-| `app_ctrl` | 8 | 业务控制器：事件队列分发 + 每 10 ms 的服务轮询（下行接收、HELLO 重发、发件箱、上传） |
+| `app_ctrl` | 8 | 业务控制器：事件队列分发 + 每 10 ms 的服务轮询（下行接收、HELLO 重发、发件箱、上传）；登记在任务看门狗里，卡住 10 秒芯片重启 |
 | `recorder` | 7（擦除时降为 1） | I2S 采集写录音槽；后台擦除录音槽 |
 | `player` | 7 | 从收件箱读 PCM 写 I2S |
 | `buttons` | 6 | 10 ms 定周期扫描、去抖、短按/长按/组合键识别 |
 | `ota_writer` | 4 | BLE OTA 扇区首包镜像头校验、后台异步增量擦写 Flash 并发送扇区 ACK |
 | `indicators` | 3 | 50 ms 定周期刷新录音灯和 RGB 灯效 |
-| `battery` | 2 | 30 s 采样一次电池电压并分级 |
+| `battery` | 2 | 30 s 采样一次电池电压并分级。**目前不创建**（`APP_BAT_AUTO_SAMPLE = 0`），电压只按需读取 |
+| `hw_test` | 5 | 生产测试：平时阻塞，只在 TEST_MODE 下采样、放音、读键 |
 | `console` | 2 | 串口调试命令（`BOARD_DEBUG_CONSOLE = 1` 时） |
 | NimBLE host | sdkconfig | BLE 协议栈；GATT 回调只校验和入队 |
 
@@ -191,7 +198,7 @@ Docs/                       开发规范、APP 接口指南、原理图说明、
   这样写入速度可预期，擦除放在片段交付之后，不占按下到开始采集的时间。
   规范里"写 `.partial`、完成后提交索引、掉电清理未完成片段、只保留一个片段、保留 8 条提交墓碑"的语义都保留。
 - **按键读取方式**：10 ms 轮询，而不是 GPIO 中断；去抖规则不变。
-- **绑定生命周期**（规范 7.2）：未绑定睡眠 → 按键唤醒后配对广播 2 分钟 → 已绑定；已绑定时其他手机配对会被删除绑定并断开，
+- **绑定生命周期**（规范 7.2）：未绑定睡眠 → 按键唤醒后配对广播 2 分钟 → 已绑定（当前固件关闭了深睡：未绑定时开机直接配对 2 分钟，到期进入静默模式，按任一键重新开放）；已绑定时其他手机配对会被删除绑定并断开，
   连接后 30 秒内没有完成授权也会被断开；恢复出厂同时清空全部数据（需求原文只要求清除绑定，这里为了隐私一并清空）。
 - **按键1在松开时触发**：为了识别两键组合恢复出厂；两键同时按住时两个键的单独功能都取消。
 - **收件箱存储**：按 64 KiB 块分配（一条留言的块不要求连续），块在写入前才擦除，
@@ -202,5 +209,7 @@ Docs/                       开发规范、APP 接口指南、原理图说明、
 - **上传窗口**：实现为滑动窗口，未确认的数据最多 `window` 个包；相同或陈旧的 ACK 不触发重发，
   丢包靠 2 秒超时从最后确认的位置重发。
 - **音频订阅**：NimBLE 不能拒绝 CCCD 写入，改为"未授权的连接收不到任何通知，CONTROL 写入被拒绝"。
+- **电池电压只按需读取**（2026-12-11）：电池 ADC 已开启，但不周期采样（`APP_BAT_AUTO_SAMPLE = 0`）。APP 用 READ_BATTERY（0x54）读，结果不改电量状态、不动灯；STATUS 和 HELLO 的电压为 0，不亮低电量灯，也不因电量拒绝操作。
+- **任务看门狗超时重启**（2026-12-11）：控制器任务卡住 10 秒，或任一核的空闲任务 10 秒没有运行，芯片重启。出货设备没人看日志，卡死要能自己恢复。
 
 规范中没有实现的部分：低功耗策略（BSP 已提供空闲自动浅睡 `bsp_board_low_power_init()`，开关 `BOARD_LIGHT_SLEEP_ENABLED` 暂为 0，待实测），以及手机 APP 和后端。

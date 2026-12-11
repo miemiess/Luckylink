@@ -5,9 +5,10 @@
  *
  * 新板到手后要核实的项目都标了【待实测】，清单见 Docs/产品板指南.md。
  *
- * 模组：选型为 ESP32-S3-WROOM-1U-N8R8（2026-11-25），但 2026-11-27 正式 PCB 实测 Flash 只有 4MB，
- * 实装型号待核对，sdkconfig.defaults 按 4MB 配置。选型规格：8MB Flash，8MB 八线 PSRAM（固件不使用），
- * 外接天线（IPEX）。八线 PSRAM 占用 GPIO33～37，这些脚不能分配给板上功能。
+ * 模组：ESP32-S3-WROOM-1U-N8R8，2026-12-11 核对实装型号确认。标称 8MB Flash、8MB 八线 PSRAM
+ * （固件不使用）、外接天线（IPEX）。但 2026-11-27 启动日志检测到 Flash 只有 4MB，原因待查；
+ * sdkconfig.defaults 按 4MB 配置（在 8MB 芯片上也能正常运行）。八线 PSRAM 占用 GPIO33～37，
+ * 这些脚不能分配给板上功能。
  */
 #pragma once
 
