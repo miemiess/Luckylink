@@ -19,14 +19,14 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-直接依赖为 PySide6 6.12.0、bleak 3.1.0、NumPy 2.5.4、sounddevice 0.5.6、soundfile 0.14.0、pytest 9.2.0。Windows WinRT 等传递依赖也已锁定在 `requirements.txt` 中。
+直接依赖为 PySide6 6.12.0、bleak 3.1.0、NumPy 2.5.4、sounddevice 0.5.6、soundfile 0.14.0、pytest 9.2.0，二维码功能用 pyserial 3.5、qrcode 8.2、pypng。Windows WinRT 等传递依赖也已锁定在 `requirements.txt` 中。
 
 ## 连接与使用
 
 1. **多设备管理**：点击 **扫描设备** 发现挂坠。顶部表格支持同时管理多台挂坠，显示名称、ID 末 4 位、连接状态（扫描到 / 连接中 / 配对中 / 同步中 / 就绪 / 重连中 / 已断开）、主状态、电压与读取时间、MTU、传输进度、播放列表条数及行内 **连接 / 断开** 按钮。
-   - **首次绑定**：未绑定的挂坠开机就进入 2 分钟配对窗口（RGB 蓝灯闪烁），在窗口内逐台点击 **连接**。窗口到期还没绑定，挂坠进入静默模式（灯灭、扫描不到），按挂坠任一键重新打开 2 分钟窗口。已绑定的挂坠不用按键，上位机会自动重连。
+   - **首次绑定**：未绑定的挂坠开机就进入 2 分钟配对窗口（RGB 蓝灯闪烁），在窗口内逐台点击 **连接**。窗口到期还没绑定会自动重新打开。生产测试“恢复出厂并睡眠”后的挂坠在睡眠中、扫描不到，按任一键唤醒（响提示音）后进入配对窗口。已绑定的挂坠不用按键，上位机会自动重连。
    - **重新绑定 / 换电脑**：挂坠两键同时按住 8 秒恢复出厂（红灯闪烁后重启，直接进入配对窗口），然后在上位机对该台点 **删除当前配对**（或在 Windows“蓝牙和其他设备”里删除 `LuckyLink-XXXX`），再重新连接。挂坠**没有**“长按 BOOT 5 秒进入配对”，那是早期开发板的做法，已取消；BOOT 键（SW1）只在生产测试里检测。
-   - **已绑定却扫描不到**：挂坠可能处于静默模式（两键按住 5 秒后松开进入），按一下任一键即可恢复广播。
+   - **已绑定却扫描不到**：当前固件已屏蔽静默模式（两键按住 5 秒无动作），已绑定的挂坠不会睡眠；先检查距离和电源（按一下 SW3 开机）。
    - 单击表格某行切换为“当前设备”，下方左右面板显示该设备的问候、录音、播放列表与发送记录；只连一台时体验与单设备一致。
    - 每台设备各自按 `2 s / 5 s / 10 s / 最长 30 s` 退避自动重连，一台掉线或超时不影响其他设备；手动点击 **断开** 后不再自动重连。若某台连续快速断开，按提示对该台执行 **删除当前配对** 后重新绑定。
 2. **电池电压读取（READ_BATTERY 0x54）**：挂坠目前不自动采样，STATUS 与 HELLO 电压为 0 时界面显示 **未读取**（不显示 0 V）。点击设备栏 **读取电压** 按钮可按需读取已校准电压，显示如 `3.95 V（12:03:41 读取 · 空闲）`（标注读取时的主状态，录音/播放/接收留言期间为带载电压会偏低）。
@@ -56,7 +56,9 @@ py -3.14 -m venv .venv
 
 新增测试项见 `app/function_tests.py` 文件头说明：一个 Section 子类加一个 Worker 动作。
 
-**生产测试**（标题栏按钮或“功能测试”菜单）按顺序测试挂坠全部硬件：系统信息、分区、NVS、Flash 擦写、BLE 时延与信号、录音灯、RGB、三个按键、麦克风、喇叭、声学回环、电池电压与带载压降、复位键，共 22 项。人工项在窗口的“操作提示”区判定；不通过的项可选中后重测。点 **结束测试并保存报告** 时结果写进挂坠，报告保存到 `data/test_reports/<device_id>_<时间>.csv`；勾选“恢复出厂”时挂坠随后清空数据和绑定，上位机删除 Windows 配对（出货前使用）。测试期间暂停自动上传和下发。需要固件支持 TEST_MODE（0x51）及以后的命令；协议、测试项和门限说明见固件工程 `Docs/生产测试.md`，门限在 `app/production_test.py` 的 `LIMITS`。
+**生产测试**（标题栏按钮或“功能测试”菜单）按顺序测试挂坠全部硬件：系统信息、分区、NVS、Flash 擦写、BLE 时延与信号、录音灯、RGB、三个按键、麦克风、喇叭、声学回环、电池电压与带载压降、复位键，共 22 项。人工项在窗口的“操作提示”区判定；不通过的项可选中后重测。点 **结束测试并保存报告** 时结果写进挂坠，报告保存到 `data/test_reports/<device_id>_<时间>.csv`；勾选“恢复出厂并睡眠”时挂坠随后清空数据和绑定并进入深度睡眠（任一键唤醒），上位机删除 Windows 配对（装箱前使用）。挂坠只有这条指令和串口调试命令 `ship` 会睡眠。测试期间暂停自动上传和下发。需要固件支持 TEST_MODE（0x51）及以后的命令；协议、测试项和门限说明见固件工程 `Docs/生产测试.md`，门限在 `app/production_test.py` 的 `LIMITS`。
+
+**设备二维码**（标题栏按钮）经挂坠 Type-C 串口读设备 ID（调试命令 `uid`，与 BLE `INFO.device_id` 相同），生成配对二维码 `luckylink://pair?v=1&id=<device_id>`，保存为 `data/labels/LuckyLink-<device_id>.png`，窗口里预览、复制 ID，并显示对应的蓝牙名称 `LuckyLink-XXXX`（ID 末四位）。使用前关闭占用该串口的 `idf.py monitor`；睡眠中的挂坠先按一下按键唤醒。读取不经过蓝牙，不影响已连接的挂坠。设备 ID 恢复出厂不变，标签可以在烧录后任何时候生成；只有整片擦除 Flash 后 ID 才会重新生成。
 
 **调试菜单**可设置窗口 1 至 8 包，分别设置上下行每 N 包丢一包（0 关闭），发送 GET_STATUS、PING 或填写 opcode、object_id 和参数。窗口大小在下次 START_UPLOAD / MSG_BEGIN 生效。勾选 **显示原始报文** 后，日志显示控制帧、事件帧十六进制和解析结果。音频包只显示包头、编号、偏移和长度。
 
@@ -94,4 +96,4 @@ py -3.14 -m venv .venv
 
 ## 代码位置
 
-`main.py` 启动应用。`app/ui.py` 为 Qt Widgets 多设备主窗口。`app/function_tests.py` 为功能测试窗口（RGB、电池电压）。`app/production_test.py` 为生产测试的测试项、门限和报告，`app/production_window.py` 为单台锁定生产测试窗口。`app/connection.py` 封装单台设备连接生命周期 `DeviceConnection` 与音频并发门控 `AudioGate`。`app/worker.py` 管理单一后台 asyncio 线程、多设备字典、BLE 连接锁及跨线程信号。`app/ble.py` 封装 WinRT BLE。`app/protocol.py` 和 `app/link.py` 负责帧编解码、命令串行化与重试。`app/session.py`、`app/transfers.py` 负责状态对齐和传输。`app/storage.py`、`app/audio.py` 管理持久化、WAV 和麦克风。`tests/` 包含协议、会话、多设备及界面测试。
+`main.py` 启动应用。`app/ui.py` 为 Qt Widgets 多设备主窗口。`app/function_tests.py` 为功能测试窗口（RGB、电池电压）。`app/production_test.py` 为生产测试的测试项、门限和报告，`app/production_window.py` 为单台锁定生产测试窗口。`app/device_qr.py` 经串口读设备 ID 并生成二维码，`app/qr_window.py` 为设备二维码窗口。`app/connection.py` 封装单台设备连接生命周期 `DeviceConnection` 与音频并发门控 `AudioGate`。`app/worker.py` 管理单一后台 asyncio 线程、多设备字典、BLE 连接锁及跨线程信号。`app/ble.py` 封装 WinRT BLE。`app/protocol.py` 和 `app/link.py` 负责帧编解码、命令串行化与重试。`app/session.py`、`app/transfers.py` 负责状态对齐和传输。`app/storage.py`、`app/audio.py` 管理持久化、WAV 和麦克风。`tests/` 包含协议、会话、多设备及界面测试。

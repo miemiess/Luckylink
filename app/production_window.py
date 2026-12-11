@@ -83,7 +83,7 @@ class ProductionTest(QDialog):
         layout.addWidget(box)
 
         options = QHBoxLayout()
-        self.reset = QCheckBox("结束时让挂坠恢复出厂并删除 Windows 配对（出货前勾选）")
+        self.reset = QCheckBox("结束时让挂坠恢复出厂并睡眠、删除 Windows 配对（装箱前勾选；按任一键唤醒）")
         options.addWidget(self.reset)
         options.addStretch()
         layout.addLayout(options)
@@ -224,7 +224,7 @@ class ProductionTest(QDialog):
             self.running = False
             self.has_results = False
             self.set_overall(event["overall"])
-            tail = "挂坠已恢复出厂，可以装箱。" if event["reset"] else "挂坠已退出测试模式。"
+            tail = "挂坠已恢复出厂并进入睡眠，可以装箱（按任一键唤醒）。" if event["reset"] else "挂坠已退出测试模式。"
             self.show_prompt(f"测试结束（{event['overall'] or '未完成'}）。报告：{event['path']}。{tail}", [], None)
         self.update_buttons()
 

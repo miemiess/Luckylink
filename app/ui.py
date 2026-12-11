@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from .function_tests import FunctionTests
 from .production_window import ProductionTest
+from .qr_window import DeviceQr
 from .protocol import Op, main_state_name
 from .storage import COMPLETE, FAILED, QUEUED
 
@@ -260,6 +261,7 @@ class Window(QMainWindow):
         self.scan = button("扫描设备", lambda: self.call("scan"), top_row, primary=True)
         self.tests_btn = button("功能测试", self.open_tests, top_row)
         self.production_btn = button("生产测试", self.open_production, top_row)
+        self.qr_btn = button("设备二维码", self.open_qr, top_row)
         self.settings_btn = button("设置", self.settings, top_row)
         outer.addWidget(topbar)
 
@@ -324,11 +326,12 @@ class Window(QMainWindow):
         self.batch_menu.addAction("批量导入 WAV…", self.batch_import_wav)
         self.batch_menu.addSeparator()
         self.batch_menu.addAction("清空播放列表…", self.batch_clear_playlist)
+        self.batch_menu.addAction("恢复出厂并睡眠（出货）…", self.batch_factory_sleep)
         self.batch_menu_btn.setMenu(self.batch_menu)
         batch_row.addWidget(self.batch_menu_btn)
         self.unpair = button("删配对", self.remove_pair, batch_row)
 
-        tip = QLabel("首次绑定：未绑定挂坠开机即蓝灯闪烁（120秒窗口），直接连接；若灯灭/扫描不到（静默模式），按一下任一按键唤醒。")
+        tip = QLabel("首次绑定：未绑定挂坠开机即蓝灯闪烁（120秒窗口），直接连接，到期自动重开；装箱睡眠中的挂坠按一下任一按键唤醒（响提示音）。")
         tip.setObjectName("muted")
         tip.setWordWrap(True)
         side.addWidget(tip)
@@ -359,6 +362,7 @@ class Window(QMainWindow):
         self.identity.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         r1.addWidget(self.identity, 1)
         self.read_battery_btn = button("读取电压", lambda: self.call("read_battery", self.current_key), r1, primary=True)
+        self.sleep_btn = button("恢复出厂并睡眠", self.factory_sleep_current, r1)
 
         r2 = hbox(head_col, 14)
         self.metrics = QLabel("电压：未读取    主状态：—")
@@ -470,6 +474,7 @@ class Window(QMainWindow):
         # 独立测试窗口与精简菜单栏
         self.tests = FunctionTests(self, self.call)
         self.production = ProductionTest(self, self.call, Path(worker.root) / "test_reports")
+        self.qr = DeviceQr(self, Path(worker.root) / "labels")
         self.debug_menu()
 
         self.audio = QAudioOutput(self)
@@ -511,6 +516,12 @@ class Window(QMainWindow):
         self.production.raise_()
         self.production.activateWindow()
 
+    def open_qr(self):
+        self.qr.refresh_ports()
+        self.qr.show()
+        self.qr.raise_()
+        self.qr.activateWindow()
+
     def debug_menu(self):
         menu = self.menuBar().addMenu("调试")
         menu.addAction("传输窗口、丢包、并发与定时读电压…", self.settings)
@@ -519,6 +530,7 @@ class Window(QMainWindow):
         self.read_bat_act = menu.addAction("读取电压（READ_BATTERY）", lambda: self.call("read_battery", self.current_key))
         self.ping = menu.addAction("PING", lambda: self.call("command", self.current_key, Op.PING, 0, int(time.time()) & 0xffffffff))
         self.clear_list = menu.addAction("清空当前挂坠播放列表…", self.clear_playlist)
+        self.sleep_act = menu.addAction("当前挂坠恢复出厂并睡眠（出货）…", self.factory_sleep_current)
         menu.addSeparator()
         menu.addAction("重置上位机（删除所有绑定与本地数据）…", self.reset_host)
 
@@ -768,7 +780,8 @@ class Window(QMainWindow):
         self.scan.setEnabled(not self.scanning_now and not self.recording_now)
         self.unpair.setEnabled(bool(cur_item))
         self.read_battery_btn.setEnabled(ready)
-        for obj in (self.manual, self.get_status, self.read_bat_act, self.ping):
+        self.sleep_btn.setEnabled(ready)
+        for obj in (self.manual, self.get_status, self.read_bat_act, self.ping, self.sleep_act):
             obj.setEnabled(ready)
         self.tests.set_ready(ready, self.current_key, dev.get("name") or (cur_item["name"] if cur_item else ""))
 
@@ -843,6 +856,29 @@ class Window(QMainWindow):
             f"确定清空已勾选的 {len(keys)} 台挂坠播放列表中的全部留言和音频？",
         ) == QMessageBox.StandardButton.Yes:
             self.call("batch_clear_playlist", keys)
+
+    def batch_factory_sleep(self):
+        keys = self.checked_ready_keys()
+        if not keys:
+            self.error("", "请先在左侧勾选至少一台已就绪的挂坠")
+            return
+        if QMessageBox.question(
+            self, "批量恢复出厂并睡眠",
+            f"确定让已勾选的 {len(keys)} 台挂坠清空全部数据与绑定并进入深度睡眠，同时删除本机 Windows 配对？\n"
+            "之后按挂坠任一按键可唤醒并重新配对。",
+        ) == QMessageBox.StandardButton.Yes:
+            self.call("batch_factory_sleep", keys)
+
+    def factory_sleep_current(self):
+        item = self.summary_map.get(self.current_key)
+        if not item:
+            return
+        if QMessageBox.question(
+            self, "恢复出厂并睡眠",
+            f"确定让 {item['name']} 清空全部数据与绑定并进入深度睡眠，同时删除本机 Windows 配对？\n"
+            "之后按挂坠任一按键可唤醒并重新配对。",
+        ) == QMessageBox.StandardButton.Yes:
+            self.call("factory_sleep", self.current_key)
 
     def show_battery_batch(self, rows):
         BatteryBatchDialog(self, rows).exec()

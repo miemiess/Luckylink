@@ -306,3 +306,70 @@ def test_factory_reset_stops_only_that_device(tmp_path, monkeypatch):
     finally:
         worker.close()
 
+
+def test_factory_sleep_single_and_batch(tmp_path, monkeypatch):
+    """验证出货睡眠（TEST_MODE 1 -> 2）单台与批量：发送正确帧、停止重连、不影响未选中挂坠。"""
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    _app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(DeviceConnection, "BACKOFF", (0.1, 0.1, 0.1, 0.1))
+
+    meta = {
+        ADDR_A: dict(id=KEY_A, name="LuckyLink-AAAA"),
+        ADDR_B: dict(id=KEY_B, name="LuckyLink-BBBB"),
+    }
+    created: dict[str, list[MultiBoard]] = {ADDR_A: [], ADDR_B: []}
+
+    class Factory(MultiBoard):
+        def __init__(self, device, disconnected):
+            super().__init__(meta[device]["id"], disconnected)
+            created[device].append(self)
+
+    async def fake_scan():
+        return {addr: (addr, cfg["name"]) for addr, cfg in meta.items()}
+
+    unpaired = []
+
+    class DummyClient:
+        def __init__(self, addr):
+            self.addr = addr
+
+        async def unpair(self):
+            unpaired.append(self.addr)
+
+    monkeypatch.setattr(ble, "scan", fake_scan)
+    monkeypatch.setattr(ble, "BleTransport", Factory)
+    import app.worker as worker_mod
+    monkeypatch.setattr(worker_mod, "BleakClient", DummyClient)
+
+    worker = Worker(tmp_path)
+    batch_results = []
+    worker.batch_result.connect(lambda title, res: batch_results.append((title, res)))
+    try:
+        worker.call("scan").result(timeout=5)
+        worker.call("connect", ADDR_A).result(timeout=5)
+        worker.call("connect", ADDR_B).result(timeout=5)
+        _wait_sync(lambda: worker.conns.get(KEY_A) and worker.conns[KEY_A].ready
+                   and worker.conns.get(KEY_B) and worker.conns[KEY_B].ready)
+
+        # 对 A 执行单台恢复出厂并睡眠，B 保持在线不受影响
+        worker.call("factory_sleep", KEY_A).result(timeout=5)
+        _wait_sync(lambda: worker.conns[KEY_A].phase == "已断开")
+        test_modes_a = [
+            struct.unpack("<BBHIIII", f)[4]
+            for f in created[ADDR_A][0].frames if f[1] == Op.TEST_MODE
+        ]
+        assert test_modes_a == [1, 2]
+        assert ADDR_A in unpaired
+        time.sleep(0.2)
+        assert len(created[ADDR_A]) == 1  # 不再重连
+        assert worker.conns[KEY_B].ready
+
+        # 对 B 执行批量恢复出厂并睡眠
+        worker.call("batch_factory_sleep", [KEY_B]).result(timeout=5)
+        _wait_sync(lambda: worker.conns[KEY_B].phase == "已断开")
+        _wait_sync(lambda: any("睡眠" in t for t, _ in batch_results))
+        assert ADDR_B in unpaired
+    finally:
+        worker.close()
+
+

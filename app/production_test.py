@@ -576,7 +576,7 @@ class Runner:
             self.emit(dict(type="step", index=index, state=state, value=value, note=note))
 
     async def finish(self, reset):
-        """退出测试模式并把结果写进挂坠；reset=True 时挂坠随后恢复出厂并重启。"""
+        """退出测试模式并把结果写进挂坠；reset=True 时挂坠随后恢复出厂并深睡（任一键唤醒，出货装箱用）。"""
         overall = self.overall()
         code = {PASS: RESULT_PASS, FAIL: RESULT_FAIL}.get(overall, RESULT_NONE)
         await self.device.command(Op.TEST_MODE, int(time.time()), MODE_EXIT_RESET if reset else MODE_EXIT,

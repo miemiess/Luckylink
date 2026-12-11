@@ -217,7 +217,7 @@ class Worker(QObject):
                 if found:
                     self.log(f"扫描完成，发现 {len(found)} 台 LuckyLink 挂坠")
                 else:
-                    self.log("扫描完成，未发现挂坠（若已绑定挂坠处于静默模式或灯灭，请按一下任一按键唤醒后再扫描）")
+                    self.log("扫描完成，未发现挂坠（挂坠若在装箱睡眠中，请按一下任一按键唤醒后再扫描；仍扫描不到时检查电源）")
             finally:
                 self.scanning = False
                 self.scanning_changed.emit(False)
@@ -289,6 +289,12 @@ class Worker(QObject):
         elif action == "battery_test":
             key = args[0] if args else self.current_key
             await self.function_test(key, "battery", self.battery_test(key))
+        elif action == "factory_sleep_test":
+            key = args[0] if args else self.current_key
+            await self.function_test(key, "factory_sleep", self.factory_sleep_test(key))
+        elif action == "factory_sleep":
+            key = args[0] if args else self.current_key
+            await self._do_factory_sleep(self.require_ready(key))
         elif action == "rgb_test":
             if len(args) == 3:
                 key, on, period = args
@@ -432,6 +438,24 @@ class Worker(QObject):
         extra = f" · 读数 {res['mv']} mV" if res["mv"] else ""
         return False, f"状态 {res['status']} · {res['status_text']}{extra} · 主状态：{res['main_state']}"
 
+    async def _do_factory_sleep(self, conn: DeviceConnection):
+        """恢复出厂并进入深度睡眠（出货装箱）：TEST_MODE(1) -> TEST_MODE(2)，随后断开并删 Windows 配对。"""
+        if self.ptest_task and not self.ptest_task.done() and self.ptest_key == conn.key:
+            raise ValueError("该挂坠正在进行生产测试，请先停止测试")
+        address = conn.address
+        await conn.session.cmd(Op.TEST_MODE, a=1)
+        await conn.session.cmd(Op.TEST_MODE, a=2)
+        await conn.stop(manual=True)
+        with suppress(Exception):
+            async with self.ble_lock:
+                await BleakClient(address).unpair()
+        conn.log("已发送恢复出厂并睡眠（出货深睡），已删除 Windows 配对；按挂坠任一按键唤醒")
+
+    async def factory_sleep_test(self, key):
+        conn = self.require_ready(key)
+        await self._do_factory_sleep(conn)
+        return True, "挂坠已恢复出厂并进入深度睡眠，Windows 配对已删除；按挂坠任一按键可唤醒"
+
     # ---------------- 批量操作 ----------------
 
     def ready_targets(self, keys):
@@ -552,6 +576,12 @@ class Worker(QObject):
                 await self.edit_message(c.key, 0)
                 return "已清空"
             await self._run_batch("清空播放列表", targets, do_clear)
+        elif sub == "factory_sleep":
+            targets = self.ready_targets(keys)
+            async def do_sleep(c):
+                await self._do_factory_sleep(c)
+                return "已恢复出厂并深睡"
+            await self._run_batch("恢复出厂并睡眠（出货）", targets, do_sleep)
 
     # ---------------- 生产测试（单台锁定，不影响其他设备） ----------------
 

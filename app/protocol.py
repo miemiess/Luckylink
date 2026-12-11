@@ -32,7 +32,7 @@ class Op(IntEnum):
     SET_PLAY_MODE = 0x45
     MSG_MOVE = 0x46
     RGB_TEST = 0x50  # 诊断：arg0=1 开始彩虹 / 0 停止；arg1=一圈毫秒数，0 为默认 3000，否则 500..60000
-    TEST_MODE = 0x51  # 生产测试：obj=UNIX 时间；arg0=1 进入 / 0 退出 / 2 退出并恢复出厂；arg1=结果；arg2=不通过位图
+    TEST_MODE = 0x51  # 生产测试：obj=UNIX 时间；arg0=1 进入 / 0 退出 / 2 退出、恢复出厂并深睡（任一键唤醒）；arg1=结果；arg2=不通过位图
     TEST_RUN = 0x52   # obj=测试项，arg0..2=参数；测完发 TEST_REPORT
     TEST_STOP = 0x53  # 中止当前测试项
     READ_BATTERY = 0x54  # 诊断：按需读取电池电压，COMMAND_RESULT.arg1 返回 mV（或 IO_ERROR 时返回超范围读数/0）
