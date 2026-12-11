@@ -1,56 +1,57 @@
-"""设备二维码窗口：经 Type-C 串口读挂坠设备 ID，生成并预览配对二维码标签。
+"""设备二维码窗口：按 BLE 读到的 INFO.device_id 生成并预览配对二维码标签。
 
-串口读取在后台线程里进行（最长约 5 秒），结果通过 Qt 信号回到界面线程。与 BLE 无关，不影响已连接的挂坠。
+挂坠通过蓝牙连接过一次（读取 INFO.device_id 并写入本地数据库）后，即使当前已断开，
+也可以在列表中选中单台生成或点击「全部生成」，标签保存到 `data/labels/LuckyLink-<device_id>.png`。
 """
-import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
 
-from .device_qr import INSTALL_COMMAND, list_device_ports, read_device_id, save_qr
+from .device_qr import INSTALL_COMMAND, ble_name, label_name, save_all_qr, save_qr
 
 PREVIEW_PX = 240
-
-
-class _Relay(QObject):
-    done = Signal(object)       # (device_id, Path) 或 Exception
 
 
 class DeviceQr(QDialog):
     def __init__(self, parent, label_dir):
         super().__init__(parent)
         self.label_dir = Path(label_dir)
-        self.busy = False
-        self.relay = _Relay(self)
-        self.relay.done.connect(self._on_done)
+        self.known_devices = []     # [{"device_id": ..., "name": ..., "phase": ...}, ...]
         self.setWindowTitle("设备二维码")
         self.setModal(False)
-        self.setFixedWidth(460)
+        self.setFixedWidth(480)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
 
+        note = QLabel("使用蓝牙读取并保存在本地的 INFO.device_id 生成标签（断开后也可用；设备 ID 恢复出厂不变）。")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #516674; font-size: 12px;")
+        layout.addWidget(note)
+
         row = QHBoxLayout()
-        row.addWidget(QLabel("串口"))
-        self.port = QComboBox()
-        self.port.setMinimumWidth(180)
-        self.port.currentIndexChanged.connect(self._clear)
-        row.addWidget(self.port, 1)
-        self.refresh_btn = QPushButton("刷新")
-        self.refresh_btn.clicked.connect(self.refresh_ports)
-        row.addWidget(self.refresh_btn)
+        row.addWidget(QLabel("挂坠"))
+        self.device_combo = QComboBox()
+        self.device_combo.setMinimumWidth(260)
+        self.device_combo.currentIndexChanged.connect(self._on_device_changed)
+        row.addWidget(self.device_combo, 1)
         layout.addLayout(row)
 
-        self.generate_btn = QPushButton("读取并生成二维码")
+        btn_row = QHBoxLayout()
+        self.generate_btn = QPushButton("生成二维码")
         self.generate_btn.setProperty("primary", True)
-        self.generate_btn.clicked.connect(self.generate)
-        layout.addWidget(self.generate_btn)
+        self.generate_btn.clicked.connect(self.generate_current)
+        btn_row.addWidget(self.generate_btn, 1)
+        self.generate_all_btn = QPushButton("全部生成")
+        self.generate_all_btn.clicked.connect(self.generate_all)
+        btn_row.addWidget(self.generate_all_btn)
+        layout.addLayout(btn_row)
 
-        self.preview = QLabel("读取后显示二维码")
+        self.preview = QLabel("选择已知挂坠后点击「生成二维码」")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setFixedSize(PREVIEW_PX, PREVIEW_PX)
         self.preview.setStyleSheet("background: white; border: 1px solid #cbd5e1; color: #475569;")
@@ -71,8 +72,7 @@ class DeviceQr(QDialog):
         layout.addWidget(self.ble_name)
 
         self.folder_btn = QPushButton("打开标签目录")
-        self.folder_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.label_dir))))
+        self.folder_btn.clicked.connect(self._open_folder)
         layout.addWidget(self.folder_btn)
 
         self.status = QLabel("")
@@ -80,89 +80,122 @@ class DeviceQr(QDialog):
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
 
-        self._clear()
-        self.refresh_ports()
+        self.update_devices([])
 
-    # ---------------- 串口 ----------------
+    def update_devices(self, summaries, preferred_id=""):
+        """同步所有已知 INFO.device_id 的挂坠（含已断开的历史设备）。"""
+        known = []
+        seen = set()
+        for item in summaries:
+            ident = item.get("device_id") or ""
+            if ident and ident not in seen:
+                seen.add(ident)
+                known.append(dict(
+                    device_id=ident,
+                    name=item.get("name") or ble_name(ident),
+                    phase=item.get("phase") or "已断开",
+                ))
+        self.known_devices = known
+        current = self.device_combo.currentData() or preferred_id
+        with QSignalBlocker(self.device_combo):
+            self.device_combo.clear()
+            for dev in known:
+                label = f"{dev['name']}  [{dev['device_id'][-4:].upper()}]  ·  {dev['phase']}"
+                self.device_combo.addItem(label, dev["device_id"])
+            idx = self.device_combo.findData(current)
+            if idx < 0 and preferred_id:
+                idx = self.device_combo.findData(preferred_id)
+            if idx < 0 and known:
+                idx = 0
+            self.device_combo.setCurrentIndex(idx)
+        self._on_device_changed()
 
-    def refresh_ports(self):
-        if self.busy:
+    def select_device(self, device_id):
+        if not device_id:
             return
-        current = self.port.currentText()
-        try:
-            ports = list_device_ports()
-            message = "" if ports else "没有找到挂坠串口：用数据线插上挂坠的 Type-C 口（睡眠中的挂坠先按一下按键唤醒），再点「刷新」。"
-        except ImportError:
-            ports, message = [], f"缺少依赖，请在上位机环境里执行：{INSTALL_COMMAND}"
-        except OSError as error:
-            ports, message = [], f"读取串口列表失败：{error}"
-        self.port.blockSignals(True)
-        self.port.clear()
-        self.port.addItems(ports)
-        if current in ports:
-            self.port.setCurrentText(current)
-        self.port.blockSignals(False)
-        self._clear()
-        self.status.setText(message or "标签保存到上位机数据目录的 labels 文件夹（「打开标签目录」）。")
-        self.status.setToolTip(str(self.label_dir))
+        idx = self.device_combo.findData(device_id)
+        if idx >= 0:
+            self.device_combo.setCurrentIndex(idx)
 
-    def generate(self):
-        port = self.port.currentText()
-        if not port or self.busy:
+    def _on_device_changed(self):
+        ident = self.device_combo.currentData() or ""
+        if not ident:
+            self.uid.clear()
+            self.ble_name.setText("")
+            self.preview.clear()
+            self.preview.setText("暂无已知设备 ID")
+            self.status.setText("请先通过蓝牙连接挂坠一次（读取 INFO.device_id），断开后也可在此生成标签。")
+            self._update_buttons()
             return
-        self._clear()
-        self.busy = True
-        self._update_buttons()
-        self.status.setText(f"正在从 {port} 读取设备 ID…（串口不能被 idf.py monitor 等程序占用）")
-        threading.Thread(target=self._read_and_save, args=(port,), daemon=True).start()
-
-    def _read_and_save(self, port):
-        try:
-            device_id = read_device_id(port)
-            self.relay.done.emit((device_id, save_qr(device_id, self.label_dir)))
-        except Exception as error:      # 交回界面线程显示
-            self.relay.done.emit(error)
-
-    def _on_done(self, result):
-        self.busy = False
-        if isinstance(result, ImportError):
-            self.status.setText(f"缺少依赖，请在上位机环境里执行：{INSTALL_COMMAND}")
-        elif isinstance(result, Exception):
-            self.status.setText(str(result))
+        self.uid.setText(ident)
+        self.ble_name.setText(f"蓝牙名称：{ble_name(ident)}")
+        existing = self.label_dir / label_name(ident)
+        if existing.is_file():
+            self._show_pixmap(existing)
+            self.status.setText(f"已有标签 {existing.name}（可重新生成覆盖）")
+            self.status.setToolTip(str(existing))
         else:
-            device_id, path = result
-            self.uid.setText(device_id)
-            self.ble_name.setText(f"蓝牙名称：LuckyLink-{device_id[-4:].upper()}")
-            pixmap = QPixmap(str(path))
-            if pixmap.isNull():
-                self.preview.setText("PNG 已保存，可在标签目录查看")
-            else:
-                self.preview.setPixmap(pixmap.scaled(
-                    PREVIEW_PX - 10, PREVIEW_PX - 10, Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.FastTransformation))
-            self.status.setText(f"已保存 {path.name}")
-            self.status.setToolTip(str(path))
+            self.preview.clear()
+            self.preview.setText("点击「生成二维码」生成标签")
+            self.status.setText(f"将保存到 {self.label_dir / label_name(ident)}")
+            self.status.setToolTip(str(self.label_dir))
         self._update_buttons()
 
-    # ---------------- 界面状态 ----------------
+    def _show_pixmap(self, path: Path):
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            self.preview.setText("PNG 已保存，可在标签目录查看")
+        else:
+            self.preview.setPixmap(pixmap.scaled(
+                PREVIEW_PX - 10, PREVIEW_PX - 10, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.FastTransformation,
+            ))
 
-    def _clear(self, *_):
-        self.preview.clear()
-        self.preview.setText("读取后显示二维码")
-        self.uid.clear()
-        self.ble_name.setText("")
+    def generate_current(self):
+        ident = self.device_combo.currentData() or ""
+        if not ident:
+            return
+        try:
+            path = save_qr(ident, self.label_dir)
+        except ImportError:
+            self.status.setText(f"缺少依赖，请在上位机环境里执行：{INSTALL_COMMAND}")
+            return
+        except Exception as error:
+            self.status.setText(f"生成失败：{error}")
+            return
+        self._show_pixmap(path)
+        self.status.setText(f"已保存 {path.name}")
+        self.status.setToolTip(str(path))
         self._update_buttons()
+
+    def generate_all(self):
+        ids = [d["device_id"] for d in self.known_devices]
+        if not ids:
+            return
+        try:
+            paths = save_all_qr(ids, self.label_dir)
+        except ImportError:
+            self.status.setText(f"缺少依赖，请在上位机环境里执行：{INSTALL_COMMAND}")
+            return
+        except Exception as error:
+            self.status.setText(f"批量生成失败：{error}")
+            return
+        current = self.device_combo.currentData() or ""
+        if current:
+            existing = self.label_dir / label_name(current)
+            if existing.is_file():
+                self._show_pixmap(existing)
+        self.status.setText(f"已为全部 {len(paths)} 台已知挂坠生成标签，保存在 labels 目录。")
+        self.status.setToolTip(str(self.label_dir))
+        self._update_buttons()
+
+    def _open_folder(self):
+        self.label_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.label_dir)))
 
     def _update_buttons(self):
-        self.port.setEnabled(not self.busy)
-        self.refresh_btn.setEnabled(not self.busy)
-        self.generate_btn.setEnabled(not self.busy and bool(self.port.currentText()))
+        has_dev = bool(self.device_combo.currentData())
+        self.generate_btn.setEnabled(has_dev)
+        self.generate_all_btn.setEnabled(len(self.known_devices) > 0)
         self.copy_btn.setEnabled(bool(self.uid.text()))
         self.folder_btn.setEnabled(self.label_dir.is_dir())
-
-    def closeEvent(self, event):
-        if self.busy:               # 读取中不关窗口：后台线程最多约 5 秒
-            self.status.setText("正在读取，请稍候…")
-            event.ignore()
-            return
-        super().closeEvent(event)

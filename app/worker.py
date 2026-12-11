@@ -217,7 +217,7 @@ class Worker(QObject):
                 if found:
                     self.log(f"扫描完成，发现 {len(found)} 台 LuckyLink 挂坠")
                 else:
-                    self.log("扫描完成，未发现挂坠（挂坠若在装箱睡眠中，请按一下任一按键唤醒后再扫描；仍扫描不到时检查电源）")
+                    self.log("扫描完成，未发现挂坠（已绑定挂坠可能处于静默、装箱深睡或关机状态，请按一下任一按键唤醒或按 SW3 开机后再扫描）")
             finally:
                 self.scanning = False
                 self.scanning_changed.emit(False)

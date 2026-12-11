@@ -1,68 +1,46 @@
-"""挂坠配对二维码：经 Type-C 串口（USB Serial/JTAG）发调试命令 uid 读设备 ID，生成标签 PNG。
+"""挂坠配对二维码：按 BLE 读到的 INFO.device_id 生成配对标签 PNG。
 
-挂坠固件的调试命令 `uid` 回一行 `LUCKYLINK_UID=<32 位小写 hex>`，与 BLE INFO 的 device_id 相同。
-二维码内容 `luckylink://pair?v=1&id=<device_id>`，与固件工程 tools/make_device_qr.py 一致。
+出货固件关闭了串口调试命令（BOARD_DEBUG_CONSOLE = 0），上位机连接挂坠读取 INFO.device_id 并落库后，
+无论挂坠当前是否在线，均可在此生成单台或全部挂坠的配对二维码。
+二维码内容 `luckylink://pair?v=1&id=<device_id>`，标签文件名 `LuckyLink-<device_id>.png`。
 """
 import re
 import tempfile
-import time
 from pathlib import Path
 
-USB_SERIAL_JTAG_ID = (0x303A, 0x1001)
-UID_REPLY = re.compile(rb"LUCKYLINK_UID=([0-9a-f]{32})\r?")
-INSTALL_COMMAND = 'python -m pip install pyserial "qrcode[png]"'
+DEVICE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+INSTALL_COMMAND = 'python -m pip install "qrcode[png]"'
+
+
+def validate_device_id(device_id: str) -> str:
+    if not isinstance(device_id, str) or not DEVICE_ID_RE.fullmatch(device_id):
+        raise ValueError("设备 ID 必须为 32 位小写十六进制")
+    return device_id
 
 
 def qr_payload(device_id: str) -> str:
+    validate_device_id(device_id)
     return f"luckylink://pair?v=1&id={device_id}"
 
 
 def label_name(device_id: str) -> str:
+    validate_device_id(device_id)
     return f"LuckyLink-{device_id}.png"
 
 
-def list_device_ports() -> list[str]:
-    """只列出 ESP32-S3 原生 USB 串口（VID 303A / PID 1001）。"""
-    from serial.tools.list_ports import comports
-
-    return sorted(p.device for p in comports() if (p.vid, p.pid) == USB_SERIAL_JTAG_ID)
-
-
-def read_device_id(port: str, timeout_s: float = 5.0, serial_factory=None) -> str:
-    """每秒发一次 uid，直到读到回复或超时。打开串口时不置 DTR/RTS，避免复位挂坠或进入下载模式。"""
-    from serial import Serial, SerialException
-
-    connection = (serial_factory or Serial)(baudrate=115200, timeout=0.15, write_timeout=1)
-    connection.dtr = False
-    connection.rts = False
-    connection.port = port
-    try:
-        with connection:
-            connection.reset_input_buffer()
-            next_request = time.monotonic()
-            deadline = next_request + timeout_s
-            pending = b""
-            while (now := time.monotonic()) < deadline:
-                if now >= next_request:
-                    connection.write(b"uid\r")
-                    next_request = now + 1
-                lines = (pending + connection.read(256)).split(b"\n")
-                pending = lines.pop()[:256]     # 限制没有换行的日志占用的内存
-                for line in lines:
-                    match = UID_REPLY.fullmatch(line)
-                    if match:
-                        return match[1].decode("ascii")
-    except SerialException as error:
-        raise RuntimeError(f"无法读取 {port}：请检查 USB 数据线，并关闭占用该串口的监视器。（{error}）") from error
-    raise RuntimeError(f"{port} 没有返回 UID：请确认挂坠已开机（睡眠中的挂坠先按一下按键唤醒），固件支持 uid 命令。")
+def ble_name(device_id: str) -> str:
+    validate_device_id(device_id)
+    return f"LuckyLink-{device_id[-4:].upper()}"
 
 
 def save_qr(device_id: str, output_dir: Path) -> Path:
-    """生成二维码 PNG。先写临时文件再替换，中断时不会留下扫不出的标签。"""
+    """生成单台挂坠的配对二维码 PNG。先写临时文件再原子替换，避免留下损坏图片。"""
     import qrcode
     from qrcode.image.pure import PyPNGImage
 
-    image = qrcode.make(qr_payload(device_id), image_factory=PyPNGImage)
+    payload = qr_payload(device_id)
+    image = qrcode.make(payload, image_factory=PyPNGImage)
+    output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / label_name(device_id)
     file = tempfile.NamedTemporaryFile(dir=output_dir, suffix=".tmp", delete=False)
@@ -74,3 +52,14 @@ def save_qr(device_id: str, output_dir: Path) -> Path:
     finally:
         temporary_path.unlink(missing_ok=True)
     return output
+
+
+def save_all_qr(device_ids, output_dir: Path) -> list[Path]:
+    """为一组去重后的有效 device_id 批量生成二维码 PNG。"""
+    seen = set()
+    paths = []
+    for ident in device_ids:
+        if ident and ident not in seen:
+            seen.add(ident)
+            paths.append(save_qr(ident, output_dir))
+    return paths

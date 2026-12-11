@@ -331,7 +331,7 @@ class Window(QMainWindow):
         batch_row.addWidget(self.batch_menu_btn)
         self.unpair = button("删配对", self.remove_pair, batch_row)
 
-        tip = QLabel("首次绑定：未绑定挂坠开机即蓝灯闪烁（120秒窗口），直接连接，到期自动重开；装箱睡眠中的挂坠按一下任一按键唤醒（响提示音）。")
+        tip = QLabel("未绑定开机即蓝灯闪烁（120秒窗口，到期自动重开）；两键按住5秒松开静默，按满8秒恢复出厂并深睡，按任一键恢复/唤醒。")
         tip.setObjectName("muted")
         tip.setWordWrap(True)
         side.addWidget(tip)
@@ -517,7 +517,8 @@ class Window(QMainWindow):
         self.production.activateWindow()
 
     def open_qr(self):
-        self.qr.refresh_ports()
+        cur = self.summary_map.get(self.current_key, {})
+        self.qr.update_devices(self.summaries, cur.get("device_id", ""))
         self.qr.show()
         self.qr.raise_()
         self.qr.activateWindow()
@@ -700,6 +701,8 @@ class Window(QMainWindow):
             self.log_filter.setCurrentIndex(idx if idx >= 0 else 0)
             self.log_filter_key = self.log_filter.currentData() or ""
 
+        cur = self.summary_map.get(self.current_key, {})
+        self.qr.update_devices(summaries, cur.get("device_id", ""))
         self.production.update_devices(summaries, self.current_key)
         self.enable_actions()
 

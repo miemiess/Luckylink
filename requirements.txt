@@ -8,7 +8,6 @@ pluggy==1.7.0
 pycparser==3.12
 Pygments==2.21.0
 pypng==0.20220715.0
-pyserial==3.5
 PySide6==6.12.0
 PySide6_Addons==6.12.0
 PySide6_Essentials==6.12.0

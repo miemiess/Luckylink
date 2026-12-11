@@ -106,8 +106,9 @@ class FactorySleepTest(Section):
     title = "恢复出厂并深度睡眠 · 出货装箱（TEST_MODE 0x51 arg0=2）"
 
     def build(self):
-        self.note("依次发送 TEST_MODE(1) → TEST_MODE(2)：清空挂坠全部数据与绑定后进入深度睡眠，"
-                  "并自动删除本机 Windows 配对。之后按挂坠任一按键可唤醒（响唤醒音并打开 120 秒配对窗口）。")
+        self.note("依次发送 TEST_MODE(1) → TEST_MODE(2)：清空挂坠全部数据与绑定后进入深度睡眠（与两键按满 8 秒相同），"
+                  "并自动删除本机 Windows 配对。按挂坠任一按键可唤醒（响提示音并开放 120 秒配对窗口）；"
+                  "插着 USB 睡眠拔线可能唤醒，出货前建议在电池供电下操作。")
         row = self.row()
         self.sleep_btn = self.button("恢复出厂并睡眠", self._confirm_sleep, row)
         row.addStretch()
