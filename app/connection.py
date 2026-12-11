@@ -215,10 +215,19 @@ class DeviceConnection:
                     self.mtu = getattr(transport, "mtu", None)
                     self.worker.changed(self.key)
 
+                    def handle_factory_reset():
+                        self.manual_disconnect = True
+                        self.worker.problem.emit(
+                            self.key,
+                            f"{self.tag} {self.name} 已恢复出厂，请点「删配对」（或在 Windows 蓝牙设置中删除旧配对），"
+                            "确认蓝灯闪烁后在 120 秒内重新连接",
+                        )
+
                     s = Session(
                         transport, self.worker.db, self.device_id, self.worker.version,
                         self.log, self.raw, lambda: self.worker.changed(self.key),
                         lambda: self.set_phase("就绪"), audio_gate=self.worker.audio_gate,
+                        on_factory_reset=handle_factory_reset,
                     )
                     s.window, s.loss = self.worker.window, self.worker.loss.copy()
                     s.info = dict(info, name=self.name, address=self.address)
@@ -250,7 +259,8 @@ class DeviceConnection:
                     if self.drops == 2:
                         self.worker.problem.emit(
                             self.key,
-                            f"{self.tag} {self.name} 连续快速断开，请删除 Windows 旧配对，然后长按 BOOT 5 秒重新绑定",
+                            f"{self.tag} {self.name} 连续快速断开，请点「删配对」（或在 Windows 蓝牙设置中删除该设备），"
+                            "确认挂坠蓝灯闪烁（没闪请按一下任一按键），在 120 秒内重新连接配对",
                         )
                 finally:
                     if self.session:

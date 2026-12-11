@@ -214,7 +214,10 @@ class Worker(QObject):
                         self.conns[conn.key] = conn
                 if self.current_key is None and self.conns:
                     self.current_key = next(iter(self.conns))
-                self.log(f"扫描完成，发现 {len(found)} 台 LuckyLink 挂坠")
+                if found:
+                    self.log(f"扫描完成，发现 {len(found)} 台 LuckyLink 挂坠")
+                else:
+                    self.log("扫描完成，未发现挂坠（若已绑定挂坠处于静默模式或灯灭，请按一下任一按键唤醒后再扫描）")
             finally:
                 self.scanning = False
                 self.scanning_changed.emit(False)

@@ -328,7 +328,7 @@ class Window(QMainWindow):
         batch_row.addWidget(self.batch_menu_btn)
         self.unpair = button("删配对", self.remove_pair, batch_row)
 
-        tip = QLabel("首次绑定：长按 BOOT 5 秒看到 PAIRING 后逐台连接")
+        tip = QLabel("首次绑定：未绑定挂坠开机即蓝灯闪烁（120秒窗口），直接连接；若灯灭/扫描不到（静默模式），按一下任一按键唤醒。")
         tip.setObjectName("muted")
         tip.setWordWrap(True)
         side.addWidget(tip)

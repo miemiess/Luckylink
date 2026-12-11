@@ -14,10 +14,12 @@ from .transfers import Busy, Paused, TransferError, commit_clip, download, send_
 class Session:
     ack_timeout = 2.0
 
-    def __init__(self, transport, db, key, version, log, raw, changed, ready=lambda: None, audio_gate=None):
+    def __init__(self, transport, db, key, version, log, raw, changed, ready=lambda: None,
+                 audio_gate=None, on_factory_reset=None):
         self.transport, self.db, self.key, self.version = transport, db, key, version
         self.log, self.raw, self.changed, self.on_ready = log, raw, changed, ready
         self.audio_gate = audio_gate
+        self.on_factory_reset = on_factory_reset
         self.link = Link(transport, version, self.event, raw, log)
         self.cmd = self.link.command
         self.window = 8
@@ -152,6 +154,12 @@ class Session:
         elif kind in (Kind.TEST_REPORT, Kind.TEST_INPUT):
             if self.on_test:
                 self.on_test(e)
+            return
+        elif kind == Kind.FACTORY_RESET:
+            self.log("挂坠已恢复出厂，所有数据已清空，请删除 Windows 旧配对后重新绑定")
+            if self.on_factory_reset:
+                self.on_factory_reset()
+            self.link.fail("挂坠已恢复出厂")
             return
         elif kind == Kind.ERROR:
             self.log(f"设备错误 · {status_name(e.status)} · 对象 {e.obj}，模块 {e.a}，诊断 {e.b}")

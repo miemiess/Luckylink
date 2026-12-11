@@ -257,3 +257,52 @@ def test_audio_gate_limits_concurrent_transfers():
         assert any(w is False for _, w in waited)
 
     asyncio.run(scenario())
+
+
+def test_factory_reset_stops_only_that_device(tmp_path, monkeypatch):
+    """挂坠 A 收到 FACTORY_RESET (0x90) 后停止自动重连并提示删配对，挂坠 B 完全不受影响。"""
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    _app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(DeviceConnection, "BACKOFF", (0.1, 0.1, 0.1, 0.1))
+
+    meta = {
+        ADDR_A: dict(id=KEY_A, name="LuckyLink-AAAA"),
+        ADDR_B: dict(id=KEY_B, name="LuckyLink-BBBB"),
+    }
+    created: dict[str, list[MultiBoard]] = {ADDR_A: [], ADDR_B: []}
+
+    class Factory(MultiBoard):
+        def __init__(self, device, disconnected):
+            super().__init__(meta[device]["id"], disconnected)
+            created[device].append(self)
+
+    async def fake_scan():
+        return {addr: (addr, cfg["name"]) for addr, cfg in meta.items()}
+
+    monkeypatch.setattr(ble, "scan", fake_scan)
+    monkeypatch.setattr(ble, "BleTransport", Factory)
+
+    worker = Worker(tmp_path)
+    problems = []
+    worker.problem.connect(lambda key, text: problems.append((key, text)))
+    try:
+        worker.call("scan").result(timeout=5)
+        worker.call("connect", ADDR_A).result(timeout=5)
+        worker.call("connect", ADDR_B).result(timeout=5)
+        _wait_sync(lambda: worker.conns.get(KEY_A) and worker.conns[KEY_A].ready
+                   and worker.conns.get(KEY_B) and worker.conns[KEY_B].ready)
+
+        # 挂坠 A 发送 FACTORY_RESET (0x90)
+        worker.loop.call_soon_threadsafe(created[ADDR_A][0].emit, Kind.FACTORY_RESET, 0, 0, 0)
+        _wait_sync(lambda: worker.conns[KEY_A].phase == "已断开")
+        _wait_sync(lambda: any(k == KEY_A and "恢复出厂" in t and "删配对" in t for k, t in problems))
+
+        # 确认 A 不会自动重连，且 B 仍然保持原连接就绪并能正常读电压
+        time.sleep(0.25)
+        assert len(created[ADDR_A]) == 1
+        assert worker.conns[KEY_B].ready and len(created[ADDR_B]) == 1
+        worker.call("read_battery", KEY_B).result(timeout=5)
+        assert worker.conns[KEY_B].battery.get("ok") is True
+    finally:
+        worker.close()
+
