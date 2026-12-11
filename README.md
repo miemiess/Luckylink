@@ -32,8 +32,9 @@
 
 引脚和电气参数只在 [bsp_board_config.h](components/bsp_board/include/bsp_board_config.h) 里定义。
 
-**暂不启用的功能**（以后再开发）：电压读取和深度睡眠已屏蔽（`BOARD_BAT_ENABLED = 0`、
-`BOARD_DEEP_SLEEP_ENABLED = 0`）。电量一直报“未知”；未绑定时挂坠不睡眠，一直开放配对；恢复出厂后重启。
+**暂不启用的功能**（以后再开发）：电量周期采样和深度睡眠已屏蔽（`APP_BAT_AUTO_SAMPLE = 0`、
+`BOARD_DEEP_SLEEP_ENABLED = 0`）。电压只能由 APP 用 BLE 命令 READ_BATTERY（0x54）按需读取，电量状态一直报“未知”，
+不亮低电量灯；未绑定时挂坠不睡眠，一直开放配对；恢复出厂后重启。
 恢复规范行为时把这两个宏改回 1，详见 [产品板指南](Docs/产品板指南.md) 第 2 节。
 
 ## 编译与烧录

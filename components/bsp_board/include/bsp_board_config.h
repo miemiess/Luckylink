@@ -56,9 +56,9 @@
 #define BOARD_RGB_RMT_RESOLUTION_HZ     (10 * 1000 * 1000)
 
 /* ---------------- 电池电压采样（R4/R6 中点，100k/100k，100nF 对地）---------------- */
-/* 电压读取暂不启用（以后再开发，2026-11-27）：电量一直报“未知”（STATUS 电压 0），
- * 不会因电量拒绝录音和播放，也不亮低电量灯。启用时改回 1 */
-#define BOARD_BAT_ENABLED               0
+/* 初始化电池 ADC。目前只供 BLE READ_BATTERY、调试命令 bat、生产测试按需读取；
+ * 周期采样和电量分级由 main/app_config.h 的 APP_BAT_AUTO_SAMPLE 控制（目前关闭） */
+#define BOARD_BAT_ENABLED               1
 #define BOARD_PIN_BAT_ADC               1       /* ADC1_CH0；12 dB 衰减覆盖 4.2 V 经 1:2 分压后的 2.1 V */
 #define BOARD_BAT_DIVIDER_NUM           2       /* Vbat = Vadc * 2 */
 #define BOARD_BAT_DIVIDER_DEN           1

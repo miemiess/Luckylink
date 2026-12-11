@@ -120,10 +120,8 @@ static int info_access(uint16_t conn_handle, uint16_t attr_handle,
 {
     if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
 
-    char id_hex[BLE_SERVICE_DEVICE_ID_LEN * 2 + 1];
-    for (int i = 0; i < BLE_SERVICE_DEVICE_ID_LEN; ++i) {
-        snprintf(&id_hex[i * 2], 3, "%02x", s_device_id[i]);
-    }
+    char id_hex[BLE_SERVICE_DEVICE_ID_HEX_SIZE];
+    ble_service_get_device_id_hex(id_hex);
     bsp_ota_diag_t ota_diag;
     bsp_ota_get_diag(&ota_diag);
     char json[512];
@@ -490,6 +488,13 @@ void ble_service_get_state(ble_link_state_t *out)
 const char *ble_service_device_name(void)
 {
     return s_name;
+}
+
+void ble_service_get_device_id_hex(char out[BLE_SERVICE_DEVICE_ID_HEX_SIZE])
+{
+    for (int i = 0; i < BLE_SERVICE_DEVICE_ID_LEN; ++i) {
+        snprintf(&out[i * 2], 3, "%02x", s_device_id[i]);
+    }
 }
 
 static bool notify(uint16_t attr_handle, bool subscribed, const uint8_t *data, size_t len)

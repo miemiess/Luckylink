@@ -160,8 +160,27 @@ static ll_status_t cmd_rgb_test(const ll_control_t *c)
     return LL_OK;
 }
 
-/* 握手完成后的业务命令 */
-static ll_status_t dispatch(const ll_control_t *c, follow_t *follow)
+/* 即时读一次电池电压，结果放在 COMMAND_RESULT.arg1。
+ * 只读：不更新电量状态和分级，不动灯，不影响任何业务 */
+static ll_status_t cmd_read_battery(uint32_t *mv)
+{
+    battery_reading_t r;
+    const esp_err_t ret = battery_measure(&r);
+    if (ret == ESP_ERR_NOT_SUPPORTED) return LL_UNSUPPORTED;
+    ESP_LOGI(TAG, "battery read: %u mV (raw %u mV)%s%s -> %s", r.mv, r.raw_mv,
+             r.calibrated ? "" : " uncalibrated", r.loaded ? " under load" : "",
+             esp_err_to_name(ret));
+    if (ret == ESP_OK) {
+        *mv = r.mv;
+        return LL_OK;
+    }
+    /* 读数超出合理范围（ESP_ERR_INVALID_RESPONSE）时仍带回读数，便于排查 */
+    if (ret == ESP_ERR_INVALID_RESPONSE) *mv = r.mv;
+    return LL_IO_ERROR;
+}
+
+/* 握手完成后的业务命令。result_arg1 为 COMMAND_RESULT.arg1，命令需要时填写 */
+static ll_status_t dispatch(const ll_control_t *c, follow_t *follow, uint32_t *result_arg1)
 {
     if (app_test_blocks(c->opcode)) return LL_BUSY;     /* 生产测试独占硬件 */
     switch (c->opcode) {
@@ -219,6 +238,8 @@ static ll_status_t dispatch(const ll_control_t *c, follow_t *follow)
         return app_test_cmd_run(c);
     case LL_OP_TEST_STOP:
         return app_test_cmd_stop();
+    case LL_OP_READ_BATTERY:
+        return cmd_read_battery(result_arg1);
 
     case LL_OP_OTA_BEGIN: {
         const ll_status_t st = app_ota_cmd_begin(c);
@@ -339,7 +360,7 @@ void app_handle_control(const uint8_t *frame)
     } else if (!app_link_ready(&link)) {
         result.status = LL_NOT_READY;
     } else {
-        result.status = dispatch(&control, &follow);
+        result.status = dispatch(&control, &follow, &result.arg1);
     }
 
     /* 高频的确认和状态查询不打印，其余命令记一条调试日志 */

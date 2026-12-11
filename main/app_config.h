@@ -42,6 +42,10 @@
 #define APP_PAIRING_WINDOW_S            120     /* 唤醒后开放配对的时长（规范 7.2） */
 
 /* ---------------- 电池（规范第 11 节）---------------- */
+/* 0：只按需读取（BLE READ_BATTERY、调试命令 bat、生产测试），不启动周期采样任务。
+ *    电量一直报“未知”（STATUS / HELLO 电压 0），不亮低电量灯，不因电量拒绝播放和 OTA。
+ * 1：恢复规范第 11 节的周期采样、分级、低电量灯和低电量拒绝 */
+#define APP_BAT_AUTO_SAMPLE             0
 #define APP_BAT_SAMPLE_PERIOD_MS        30000   /* 空载采样周期 */
 #define APP_BAT_LOAD_PERIOD_MS          60000   /* 负载期间降频采样，只记带载电压 */
 #define APP_BAT_LOAD_MAX_MS             300000  /* 负载持续超过此时长，带载读数也参与分级 */

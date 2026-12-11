@@ -415,11 +415,18 @@ Fields not listed are 0. "Result" is the `COMMAND_RESULT.status`. Byte examples 
 - Example (tx_id 10, start, 3000 ms): `02 50 0a 00 00 00 00 00 01 00 00 00 b8 0b 00 00 00 00 00 00`
 - Example (tx_id 11, stop): `02 50 0b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00`
 
+**0x54 READ_BATTERY**: measure the battery voltage once, right now.
+- `object_id`, `arg0`..`arg2` = 0.
+- Result: OK with `COMMAND_RESULT.arg1` = battery voltage in mV (calibrated); UNSUPPORTED if the pendant cannot read the battery; IO_ERROR if the reading failed or is outside 2500–4500 mV (`arg1` then holds the out-of-range reading, or 0). No events follow.
+- Read-only: it does not change the pendant's battery level, the lights or any behavior. The pendant does not sample the battery on its own at present, so STATUS and HELLO still report 0 mV (unknown); use this command when you want a voltage.
+- A reading taken while the pendant records, plays or receives a message is under load and reads lower. Takes about 40 ms.
+- Example (tx_id 12): `02 54 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00`
+
 ### 6.2 Events (EVENT, pendant → app)
 
 | Type | Name | object_id | arg0 | arg1 | When / what the app must do |
 |---:|---|---|---|---|---|
-| 0x80 | COMMAND_RESULT | tx_id | opcode | PING nonce, else 0 | Result of your command; `status` holds the outcome |
+| 0x80 | COMMAND_RESULT | tx_id | opcode | PING nonce; READ_BATTERY mV; else 0 | Result of your command; `status` holds the outcome |
 | 0x81 | STATUS | pending clip_id or 0 | battery mV (0 = unknown) | bit field (6.3) | After GET_STATUS and at session start. Update the UI. |
 | 0x82 | HELLO | event_id | pendant uptime ms (low 32 bits) | battery mV | Elder pressed button 1. **Persist** with key (device_id, event_id), then ACK_HELLO. Duplicates must not create a second notification. |
 | 0x83 | RECORD_STARTED | clip_id | 16000 | 30000 (max ms) | Elder started recording. Show "recording…". Stop any downlink send. |
@@ -679,11 +686,12 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | MSG_MOVE, tx 9, msg 3 → position 0, version 12 | `02 46 09 00 03 00 00 00 00 00 00 00 0c 00 00 00 00 00 00 00` |
 | RGB_TEST, tx 10, start, 3000 ms per cycle | `02 50 0a 00 00 00 00 00 01 00 00 00 b8 0b 00 00 00 00 00 00` |
 | RGB_TEST, tx 11, stop | `02 50 0b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
+| READ_BATTERY, tx 12 | `02 54 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | CRC-32 of ASCII "123456789" | `0xCBF43926` |
 
 ### 11.2 Testing with the pendant
 
-- **Reference client:** `tools/luckylink_app.py` (Python 3 + bleak) implements every flow in this guide. Run it to see the expected behavior, or capture its traffic as a reference: `--app-hello`, `--send file.wav`, `--send-tone 3000`, `--send-list send/messages.json`, `--move ID POS`, `--delete ID`, `--clear-list`, `--play-mode on|off`, `--drop-every N` (fault injection).
+- **Reference client:** `tools/luckylink_app.py` (Python 3 + bleak) implements every flow in this guide. Run it to see the expected behavior, or capture its traffic as a reference: `--app-hello`, `--send file.wav`, `--send-tone 3000`, `--send-list send/messages.json`, `--move ID POS`, `--delete ID`, `--clear-list`, `--play-mode on|off`, `--battery`, `--drop-every N` (fault injection).
 - **Test audio:** `send/` contains six WAV files and `messages.json`.
 - **Debug console** (the pendant's Type-C port, native USB; open it with `idf.py -p COMx monitor --no-reset`, because a plain monitor resets the chip), to simulate the elder without touching the buttons:
 
@@ -747,5 +755,6 @@ If you started from an earlier internal draft, note what changed on 2026-11-16/1
 - 2026-11-21: pairing life cycle (unpaired sleep → 2-minute pairing on button wake → paired; both buttons 8 s = factory reset). The 5-second BOOT hold and owner replacement are gone. Button 1 now acts on release.
 - Added APP_HELLO_RESULT (0x8E) and ACK_HELLO_RESULT (0x22).
 - 2026-11-27: diagnostic command RGB_TEST (0x50), rainbow cycling of the RGB light for testing.
+- 2026-12-11: diagnostic command READ_BATTERY (0x54), on-demand battery voltage in `COMMAND_RESULT.arg1`.
 - 2026-11-25: event FACTORY_RESET (0x90); scan-response manufacturer data with a paired flag; button 1 does nothing while recording, and the two-button reset during recording discards the clip; tx_id wraps from 65535 to 1; MSG_MOVE during playback keeps playing; the family-hello 10-minute limit counts from when the elder's phone received it.
 - Playlist model: SET_UNREAD (0x20) retired. Event 0x8D is now **PLAYLIST** (`object_id` = version). INBOX_ITEM carries state + position. Added MSG_MOVE (0x46) and status 16 STALE_LIST. Messages are deleted only after complete playback. The pendant pushes the playlist on every change.

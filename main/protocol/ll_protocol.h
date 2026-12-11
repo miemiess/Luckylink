@@ -55,6 +55,8 @@ typedef enum {
                                      * 退出时 arg1=结果 0 不记录 / 1 通过 / 2 不通过，arg2=不通过项位图 */
     LL_OP_TEST_RUN      = 0x52,     /* obj=测试项 ll_test_item_t；arg0..arg2=参数（见各项说明） */
     LL_OP_TEST_STOP     = 0x53,     /* 中止当前测试项，灯灭、声停 */
+    LL_OP_READ_BATTERY  = 0x54,     /* 即时读一次电池电压：COMMAND_RESULT.arg1 = 校准后 mV。
+                                     * 只读，不更新电量状态，不动灯 */
     /* BLE OTA 固件升级管控（数据通道复用官方 0x8018 服务） */
     LL_OP_OTA_BEGIN     = 0x60,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=flags */
     LL_OP_OTA_COMMIT    = 0x61,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=reboot_ms */

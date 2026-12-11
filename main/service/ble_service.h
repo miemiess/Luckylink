@@ -18,6 +18,7 @@
 #include "esp_err.h"
 
 #define BLE_SERVICE_DEVICE_ID_LEN   16
+#define BLE_SERVICE_DEVICE_ID_HEX_SIZE (BLE_SERVICE_DEVICE_ID_LEN * 2 + 1)
 
 typedef struct {
     bool connected;
@@ -56,6 +57,9 @@ void ble_service_get_state(ble_link_state_t *out);
 
 /* 设备名（LuckyLink-XXXX） */
 const char *ble_service_device_name(void);
+
+/* 读取已初始化的设备 ID，格式与 INFO.device_id 相同（32 个小写十六进制字符）。 */
+void ble_service_get_device_id_hex(char out[BLE_SERVICE_DEVICE_ID_HEX_SIZE]);
 
 /* 发送 EVENT / AUDIO 通知。返回 false 表示没有发出（未就绪或发送缓冲已满），
  * 调用者应稍后重试，不能当作已发送 */

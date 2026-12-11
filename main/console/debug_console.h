@@ -8,6 +8,7 @@
  *   tone [毫秒]      在收件箱里生成一条测试提示音留言
  *   fh <秒>          家人问候计时快进
  *   inbox            打印收件箱
+ *   uid              打印 BLE INFO.device_id（LUCKYLINK_UID=<32 位小写 hex>）
  *   status           打印当前状态
  *   rainbow [毫秒] / rainbow off   RGB 灯彩虹测试
  *   reset            直接恢复出厂

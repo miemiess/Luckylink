@@ -66,6 +66,7 @@ OP_MSG_DELETE = 0x44
 OP_SET_PLAY_MODE = 0x45
 OP_MSG_MOVE = 0x46
 OP_RGB_TEST = 0x50
+OP_READ_BATTERY = 0x54
 OP_OTA_BEGIN = 0x60
 OP_OTA_COMMIT = 0x61
 OP_OTA_ABORT = 0x62
@@ -557,6 +558,11 @@ class Session:
             period = 0 if self.args.rainbow in ("on", "off") else int(self.args.rainbow)
             result = await self.request(OP_RGB_TEST, arg0=1 if on else 0, arg1=period)
             print(f"RGB 彩虹测试 {self.args.rainbow}：{status_name(result['status'])}")
+        if self.args.battery:
+            result = await self.request(OP_READ_BATTERY)
+            mv = result["arg1"]
+            print(f"电池电压：{mv} mV（{status_name(result['status'])}）" if mv or result["status"] == 0
+                  else f"电池电压读取：{status_name(result['status'])}")
         if self.args.play_mode:
             result = await self.request(OP_SET_PLAY_MODE, arg0=1 if self.args.play_mode == "on" else 0)
             print(f"设置短按播放 {self.args.play_mode}：{status_name(result['status'])}")
@@ -1138,6 +1144,7 @@ def main() -> int:
                         help="下发一段 MS 毫秒的测试音留言，可重复")
     parser.add_argument("--rainbow", metavar="on|off|毫秒",
                         help="RGB 灯彩虹色循环测试：on 开（一圈 3 秒）、off 关，或给一圈的毫秒数 500..60000")
+    parser.add_argument("--battery", action="store_true", help="连接后即时读一次电池电压（READ_BATTERY）")
     parser.add_argument("--play-mode", choices=["on", "off"],
                         help="设置挂坠按键2短按播放开关")
     parser.add_argument("--clear-list", action="store_true",

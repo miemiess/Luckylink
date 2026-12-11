@@ -1,9 +1,11 @@
 #include "debug_console.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "app_config.h"
 #include "app_controller.h"
+#include "ble_service.h"
 #include "bsp_board.h"
 #include "bsp_time.h"
 #include "bsp_util.h"
@@ -92,6 +94,14 @@ static int cmd_inbox(int argc, char **argv)
 {
     app_controller_debug_list_inbox();
     return 0;
+}
+
+static int cmd_uid(int argc, char **argv)
+{
+    char id_hex[BLE_SERVICE_DEVICE_ID_HEX_SIZE];
+    ble_service_get_device_id_hex(id_hex);
+    printf("LUCKYLINK_UID=%s\n", id_hex);
+    return fflush(stdout) == EOF;
 }
 
 static int cmd_status(int argc, char **argv)
@@ -202,6 +212,7 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"tone", "tone [ms]: add a test tone message", cmd_tone},
     {"fh", "fh <s>: fast-forward family hello timer", cmd_fh},
     {"inbox", "print the playlist", cmd_inbox},
+    {"uid", "print the device ID for its pairing QR label", cmd_uid},
     {"status", "print controller state", cmd_status},
     {"bat", "bat | bat cal <meter mV> | bat reset: battery voltage", cmd_bat},
     {"ota", "ota [confirm | rollback]: OTA partition & rollback status", cmd_ota},

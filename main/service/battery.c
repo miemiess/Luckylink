@@ -262,6 +262,11 @@ esp_err_t battery_init(void)
     if (!s_adc_lock) return ESP_ERR_NO_MEM;
     load_calibration();
     s_enabled = true;
+    if (!APP_BAT_AUTO_SAMPLE) {
+        /* 只按需读取：不采样、不分级，状态保持“未知”，不影响灯和业务 */
+        ESP_LOGI(TAG, "battery on-demand read only, auto sampling off");
+        return ESP_OK;
+    }
     if (xTaskCreate(battery_task, "battery", APP_TASK_BATTERY_STACK, NULL,
                     APP_TASK_BATTERY_PRIO, &s_task) != pdPASS) {
         s_task = NULL;
