@@ -28,7 +28,8 @@ SURFACE = "#FFFBF5"
 
 EXHIBITION_STYLE = f"""
 QDialog#exhibitionRoot {{ background: #ECE6DC; color: {INK}; font-family: "Microsoft YaHei UI", "Segoe UI"; }}
-QFrame#stageBar {{ background: #FFFFFF; border-bottom: 1px solid #DDD4C7; }}
+QLabel {{ color: {INK}; background: transparent; }}
+QFrame#stageBar {{ background: #FFFFFF; border-bottom: 1px solid #D5CBBF; min-height: 48px; }}
 QFrame#phoneBezel {{
     background: #1E1C1B;
     border-radius: 38px;
@@ -52,19 +53,19 @@ QFrame#composer {{
 }}
 QFrame#notch {{ background: #1E1C1B; border-radius: 9px; }}
 QFrame#homeIndicator {{ background: #D2C8BA; border-radius: 2px; }}
-QLabel#statusBarText {{ color: {INK}; font-size: 11px; font-weight: 600; }}
+QLabel#statusBarText {{ color: {INK}; font-size: 12px; font-weight: 700; }}
 QLabel#elderTitle {{ color: {INK}; font-size: 20px; font-weight: 800; }}
 QLabel#charmChipOn {{
-    background: #E7F3ED; color: {CHARM_GREEN}; border: 1px solid #C6E3D5;
-    border-radius: 12px; padding: 3px 10px; font-size: 11px; font-weight: 600;
+    background: #E2F3EA; color: #24684C; border: 1px solid #B7DEC9;
+    border-radius: 12px; padding: 4px 10px; font-size: 12px; font-weight: 700;
 }}
 QLabel#charmChipWait {{
-    background: #FFF3E0; color: #B45D00; border: 1px solid #F2D4A7;
-    border-radius: 12px; padding: 3px 10px; font-size: 11px; font-weight: 600;
+    background: #FFF1DB; color: #9C4E00; border: 1px solid #EBC68E;
+    border-radius: 12px; padding: 4px 10px; font-size: 12px; font-weight: 700;
 }}
 QLabel#charmChipOff {{
-    background: #EFECE7; color: #7C736D; border: 1px solid #DFD9D0;
-    border-radius: 12px; padding: 3px 10px; font-size: 11px; font-weight: 600;
+    background: #EAE5DE; color: #544C46; border: 1px solid #D5CEC4;
+    border-radius: 12px; padding: 4px 10px; font-size: 12px; font-weight: 700;
 }}
 QLabel#toastBanner {{
     background: #2B2522; color: #FFFBF5; border-radius: 10px;
@@ -76,7 +77,7 @@ QPushButton#helloBtn {{
     padding: 0 12px;
 }}
 QPushButton#helloBtn:hover {{ background: #D5EADF; }}
-QPushButton#helloBtn:disabled {{ background: #F0EFEA; color: #A6A09B; }}
+QPushButton#helloBtn:disabled {{ background: #F0EFEA; color: #9C948E; }}
 QPushButton#talkBtn {{
     background: #F8E4E2; color: {CHARM_RED}; border: none;
     border-radius: 22px; min-height: 44px; font-size: 14px; font-weight: 700;
@@ -86,28 +87,29 @@ QPushButton#talkBtn:hover {{ background: #F3D5D2; }}
 QPushButton#talkBtn[recording="true"] {{
     background: {CHARM_RED}; color: #FFFFFF;
 }}
-QPushButton#talkBtn:disabled {{ background: #F0EFEA; color: #A6A09B; }}
+QPushButton#talkBtn:disabled {{ background: #F0EFEA; color: #9C948E; }}
 QPushButton#playFirstChip {{
-    background: #F6F1E9; color: #5D534D; border: 1px solid #E2D9CB;
+    background: #F6F1E9; color: #4A413B; border: 1px solid #DDD2C2;
     border-radius: 13px; padding: 3px 12px; font-size: 12px; font-weight: 600;
 }}
 QPushButton#playFirstChip:checked {{
     background: #FBE9E7; color: {CHARM_RED}; border-color: {CHARM_RED};
 }}
 QPushButton#simBtn {{
-    background: #FFFFFF; color: #3D3530; border: 1px solid #D7CEC0;
-    border-radius: 6px; padding: 4px 8px; font-size: 12px;
+    background: #FFFFFF; color: {INK}; border: 1px solid #CBBFB0;
+    border-radius: 6px; padding: 4px 8px; font-size: 12px; font-weight: 600;
 }}
 QPushButton#simBtn:hover {{ background: #F7F2EA; border-color: {CHARM_GREEN}; color: {CHARM_GREEN}; }}
 QPushButton#stageBtn {{
-    background: #FFFFFF; color: {INK}; border: 1px solid #D2C8B9;
-    border-radius: 6px; padding: 5px 12px; font-size: 12px; font-weight: 600;
+    background: #FFFFFF; color: {INK}; border: 1px solid #BFB4A5;
+    border-radius: 6px; padding: 6px 14px; font-size: 13px; font-weight: 600;
 }}
-QPushButton#stageBtn:hover {{ background: #F7F2EA; border-color: {CHARM_GREEN}; }}
+QPushButton#stageBtn:hover {{ background: #F3ECE2; border-color: {CHARM_GREEN}; color: {CHARM_GREEN}; }}
 QComboBox, QLineEdit {{
-    background: #FFFFFF; color: {INK}; border: 1px solid #D2C8B9;
+    background: #FFFFFF; color: {INK}; border: 1px solid #C6BBB0;
     border-radius: 6px; padding: 4px 8px; font-size: 12px;
 }}
+QComboBox QAbstractItemView {{ background: #FFFFFF; color: {INK}; selection-background-color: #E3F1EA; selection-color: {INK}; }}
 """
 
 
@@ -838,10 +840,10 @@ class ExhibitionWindow(QDialog):
         bar.setContentsMargins(18, 10, 18, 10)
         bar.setSpacing(10)
         title = QLabel("LuckyLink · 展会展示模式")
-        title.setStyleSheet(f"color: {CHARM_RED}; font-size: 16px; font-weight: 800;")
+        title.setStyleSheet(f"color: {CHARM_RED}; font-size: 16px; font-weight: 800; background: transparent;")
         bar.addWidget(title)
         sub = QLabel("双手机并排演示 · 可分别连接真实 Charm 或离机模拟")
-        sub.setStyleSheet("color: #7A7069; font-size: 12px;")
+        sub.setStyleSheet(f"color: #3D3530; font-size: 13px; background: transparent;")
         bar.addWidget(sub)
         bar.addStretch()
 
