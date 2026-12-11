@@ -147,10 +147,7 @@ What this means for the app:
 4. An owner reconnects without any button press.
 5. Any connection that is not authorized within **30 seconds** is disconnected.
 6. There is no "re-pair" command over BLE. Pairing and reset are physical actions only.
-7. **Quiet mode** (added 2026-12-10; disabled for part of 2026-12-11, **enabled again**). The chip stays awake, but the charm **does not advertise, drops its connection, and its light is off**.
-   - **Enters quiet:** both buttons held 5 seconds (the light turns steady red), then released before 8 seconds. Not while a recording is running.
-   - **Leaves quiet:** any button press (with the wake chime). That press does nothing else (no hello, playback or recording). A restart also ends quiet mode.
-   - **For the app:** a paired charm in quiet mode looks the same as one that is out of range. Item 4 holds only while the charm is not quiet. Keep the normal reconnect loop; do not treat it as a reset. Holding both buttons on to 8 seconds is a factory reset (then sleep), and a connected app still receives FACTORY_RESET (0x90).
+7. **No quiet mode.** The quiet mode of firmware 0.2.0-quiet (both buttons 5 s) was removed on 2026-12-11; holding both buttons for less than 8 seconds does nothing. A paired charm never sleeps on its own, so if it cannot be found it is out of range or out of power.
 
 **Just Works gives link encryption but no man-in-the-middle protection.** The button-press pairing window is the only proof of possession, and any phone nearby could bond first during those 2 minutes. Don't describe the link as "authenticated".
 
@@ -703,7 +700,6 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | `short` | Button 2 short press |
 | `rec 3000` | Record for 3 s |
 | `factory` | Hold both buttons for 8 s (factory reset, then deep sleep) |
-| `quiet` | Hold both buttons 5.5 s, then release (quiet mode) |
 | `tone 2000` | Add a 2 s test message to the playlist |
 | `inbox` | Print the playlist |
 | `fh 300` | Move the family-hello timer forward 300 s (`fh 43200` triggers the 12 h timeout) |
@@ -711,7 +707,7 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | `reset` | Factory reset (directly), then restart |
 | `ship` | Factory reset, then deep sleep (same as both buttons 8 s) |
 
-- **Buttons:** button 1 = SW5, button 2 = SW4. Both buttons 5 s then release = quiet mode (any button restores it); both buttons 8 s = factory reset, then deep sleep (any button wakes it with a wake chime, into pairing). An unpaired pendant also opens its 2-minute pairing window at power-on and reopens it whenever it ends. The BOOT button (SW1) has no pairing function.
+- **Buttons:** button 1 = SW5, button 2 = SW4. Both buttons 8 s = factory reset, then deep sleep (any button wakes it with a wake chime, into pairing). An unpaired pendant also opens its 2-minute pairing window at power-on and reopens it whenever it ends. The BOOT button (SW1) has no pairing function.
 - **Demo walkthrough:** the README's "演示步骤" section (Chinese) lists the end-to-end cases.
 
 ### 11.3 App acceptance checklist
@@ -746,7 +742,6 @@ Make your codec reproduce these exactly. They are complete 20-byte frames.
 | Unauthorized connection timeout | 30 s |
 | Pairing window | 120 s, single shot, opened by waking an unpaired charm with any button |
 | Factory reset | both buttons held 8 s, then deep sleep |
-| Quiet mode | both buttons held 5 s, released before 8 s; any button restores |
 | Long-press threshold | 600 ms |
 | Family hello cycle | 5 min breathing + 10 min off; timeout 12 h |
 | Playlist | ≤ 8 messages, 22 × 64 KiB blocks (1 441 792 bytes) |
@@ -761,6 +756,6 @@ If you started from an earlier internal draft, note what changed on 2026-11-16/1
 - Added APP_HELLO_RESULT (0x8E) and ACK_HELLO_RESULT (0x22).
 - 2026-11-27: diagnostic command RGB_TEST (0x50), rainbow cycling of the RGB light for testing.
 - 2026-12-11: diagnostic command READ_BATTERY (0x54), on-demand battery voltage in `COMMAND_RESULT.arg1`.
-- 2026-12-11: factory reset (both buttons 8 s, TEST_MODE arg0=2) ends in deep sleep; a button wake plays a wake chime. Quiet mode (both buttons 5 s) stays. An unpaired charm reopens its pairing window when it ends. Shipping firmware has the debug console off; the pairing QR code is generated from the BLE `device_id`.
+- 2026-12-11 (firmware 0.2.1): factory reset (both buttons 8 s, TEST_MODE arg0=2) ends in deep sleep; a button wake plays a wake chime. Quiet mode removed. An unpaired charm reopens its pairing window when it ends. Shipping firmware has the debug console off; the pairing QR code is generated from the BLE `device_id`.
 - 2026-11-25: event FACTORY_RESET (0x90); scan-response manufacturer data with a paired flag; button 1 does nothing while recording, and the two-button reset during recording discards the clip; tx_id wraps from 65535 to 1; MSG_MOVE during playback keeps playing; the family-hello 10-minute limit counts from when the elder's phone received it.
 - Playlist model: SET_UNREAD (0x20) retired. Event 0x8D is now **PLAYLIST** (`object_id` = version). INBOX_ITEM carries state + position. Added MSG_MOVE (0x46) and status 16 STALE_LIST. Messages are deleted only after complete playback. The pendant pushes the playlist on every change.

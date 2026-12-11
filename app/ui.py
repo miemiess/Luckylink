@@ -331,7 +331,7 @@ class Window(QMainWindow):
         batch_row.addWidget(self.batch_menu_btn)
         self.unpair = button("删配对", self.remove_pair, batch_row)
 
-        tip = QLabel("未绑定开机即蓝灯闪烁（120秒窗口，到期自动重开）；两键按住5秒松开静默，按满8秒恢复出厂并深睡，按任一键恢复/唤醒。")
+        tip = QLabel("未绑定开机即蓝灯闪烁（120秒窗口，到期自动重开）；两键按满8秒恢复出厂并深睡，按任一键唤醒。")
         tip.setObjectName("muted")
         tip.setWordWrap(True)
         side.addWidget(tip)
