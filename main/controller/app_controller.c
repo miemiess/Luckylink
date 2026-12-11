@@ -33,6 +33,7 @@ typedef enum {
     APP_EVT_TEST_INPUT,
     APP_EVT_RX_WAKE,        /* 收到下行数据包：只为尽快唤醒控制器 */
     APP_EVT_FACTORY_RESET,
+    APP_EVT_FACTORY_SLEEP,  /* 恢复出厂并深睡（出货指令） */
     APP_EVT_DEBUG_TONE,
     APP_EVT_DEBUG_INBOX,
     APP_EVT_DEBUG_FAMILY,
@@ -83,10 +84,11 @@ static bool post(const app_event_t *event, uint32_t wait_ms)
 
 /* ---------------- 按键 ---------------- */
 
-static void do_factory_reset(void);
+static void do_factory_reset(bool sleep_after);
 
 /* 静默模式：不广播、不连接、灯灭，芯片照常运行（不依赖深度睡眠）。两键按住 5 秒后松开进入，
- * 未绑定时配对窗口到期也会进入；任一键唤醒。只在内存里，重启后恢复正常 */
+ * 未绑定时配对窗口到期也会进入；任一键唤醒。只在内存里，重启后恢复正常。
+ * 目前屏蔽（APP_QUIET_MODE_ENABLED = 0），代码保留以便恢复 */
 static bool s_quiet;
 static bool s_swallow_voice;    /* 唤醒用的那一次按键2：它的长按/松开事件不再触发功能 */
 
@@ -100,6 +102,7 @@ static void set_quiet(bool on)
         app_set_message("Quiet mode: press any key to wake");
         return;
     }
+    if (g_app.audio_ok) player_wake_chime();    /* 唤醒提示音：这一次按键只用来唤醒 */
     ble_link_state_t link;
     ble_service_get_state(&link);
     if (link.has_owner) {
@@ -150,6 +153,12 @@ static void handle_button(button_event_t event, int64_t time_us)
     /* 生产测试模式：按键只由测试上报（TEST_INPUT），不触发任何业务 */
     if (app_test_active()) return;
 
+    /* 静默模式屏蔽时：两键按住 5 秒既不亮红灯也不进入静默（按满 8 秒仍是恢复出厂） */
+    if (!APP_QUIET_MODE_ENABLED &&
+        (event == BUTTON_EVT_QUIET_ARMED || event == BUTTON_EVT_QUIET)) {
+        return;
+    }
+
     /* 正在录音时两键组合不进入静默：录音照常进行，按键2松开照常结束录音 */
     const bool recording = g_app.state == LL_STATE_RECORDING;
 
@@ -191,7 +200,7 @@ static void handle_button(button_event_t event, int64_t time_us)
     case BUTTON_EVT_VOICE_SHORT:    app_voice_short(); break;
     case BUTTON_EVT_VOICE_LONG:     app_voice_long(); break;
     case BUTTON_EVT_VOICE_RELEASE:  app_voice_release(time_us); break;
-    case BUTTON_EVT_FACTORY_RESET:  do_factory_reset(); break;
+    case BUTTON_EVT_FACTORY_RESET:  do_factory_reset(false); break;
     case BUTTON_EVT_QUIET_ARMED:
     case BUTTON_EVT_QUIET:          break;      /* 上面已处理 */
     }
@@ -214,17 +223,10 @@ static void handle_link_changed(void)
     }
 }
 
-/* 未绑定时没有主人：睡眠等按键唤醒；睡眠功能关闭时调用者改用静默模式等按键 */
-static void sleep_until_key(const char *reason)
-{
-#if BOARD_DEEP_SLEEP_ENABLED
-    bsp_board_deep_sleep(reason);
-#else
-    (void)reason;
-#endif
-}
-
-static void do_factory_reset(void)
+/* 恢复出厂。sleep_after = true（出货指令：串口 ship、BLE TEST_MODE arg0=2）：随后深睡，
+ * 任一按键唤醒；false（两键 8 秒、调试命令 reset）：重启。两种情况重新启动后都是未绑定，直接开放配对。
+ * 挂坠只在这里进入深睡 */
+static void do_factory_reset(bool sleep_after)
 {
     app_ota_abort_if_active();
     app_media_reset();
@@ -241,24 +243,34 @@ static void do_factory_reset(void)
     app_media_link_lost();
     g_app.state = LL_STATE_IDLE;
     app_set_message("Factory reset done");
-    /* 恢复出厂后回到未绑定睡眠态，等按键唤醒后重新配对（规范 7.2） */
     indicators_notify_fault();
     bsp_delay_ms(700);              /* 让红色闪烁和日志可见 */
-    sleep_until_key("FACTORY RESET");
-    /* 睡眠关闭：重启，重启后未绑定，直接开放配对 */
-    ESP_LOGW(TAG, "deep sleep disabled: restarting instead of sleeping");
+    if (sleep_after) {
+        /* WS2812 会一直保持最后的颜色：先让灯效任务（50 ms 一拍）刷成全灭再睡 */
+        indicators_set_quiet(true);
+        bsp_delay_ms(120);
+        esp_task_wdt_reset();       /* 睡前还要等按键松开（最长 5 秒） */
+        ESP_LOGW(TAG, "factory reset done, deep sleep until a key press");
+        bsp_board_deep_sleep("FACTORY RESET + SLEEP");
+    }
+    ESP_LOGW(TAG, "factory reset done, restarting");
     esp32s3_power_restart();
 }
 
-/* 未绑定且配对窗口已结束 */
+/* 未绑定且配对窗口已结束：静默模式开启时进入静默（任一键唤醒后重新开放配对），
+ * 屏蔽时直接重开配对窗口。这里不睡眠：睡眠只由“恢复出厂并睡眠”指令进入 */
 static void pairing_timeout_service(void)
 {
     ble_link_state_t link;
     ble_service_get_state(&link);
     if (s_quiet || link.has_owner || link.pairing_remaining_s > 0) return;
-    ESP_LOGI(TAG, "pairing window over without a bond");
-    sleep_until_key("NOT PAIRED");
-    set_quiet(true);        /* 睡眠关闭：改为静默，任一键唤醒后重新开放配对 */
+    if (APP_QUIET_MODE_ENABLED) {
+        ESP_LOGI(TAG, "pairing window over without a bond, going quiet");
+        set_quiet(true);
+        return;
+    }
+    ble_service_open_pairing_window(APP_PAIRING_WINDOW_S);
+    app_set_message("Pairing reopened for %ds", APP_PAIRING_WINDOW_S);
 }
 
 /* ---------------- 状态快照 ---------------- */
@@ -316,7 +328,8 @@ static void dispatch(const app_event_t *event)
                               event->test_input.edges);
         break;
     case APP_EVT_RX_WAKE:       break;      /* 下面的 app_rx_service() 会处理数据包 */
-    case APP_EVT_FACTORY_RESET: do_factory_reset(); break;
+    case APP_EVT_FACTORY_RESET: do_factory_reset(false); break;
+    case APP_EVT_FACTORY_SLEEP: do_factory_reset(true); break;
     case APP_EVT_DEBUG_TONE:    app_debug_add_tone(event->value); break;
     case APP_EVT_DEBUG_INBOX:   app_debug_list_inbox(); break;
     case APP_EVT_DEBUG_FAMILY:
@@ -453,14 +466,10 @@ esp_err_t app_controller_start(void)
     }
     ESP_LOGI(TAG, "protocol v%d self-test passed", LL_PROTOCOL_VERSION);
 
-    /* 绑定生命周期（规范 7.2）：未绑定时，只有按键唤醒才开放配对，
-     * 上电、复位等其他启动方式直接回到睡眠 */
+    /* 绑定生命周期：未绑定时一律开放配对（上电、复位，或从睡眠被按键唤醒）。
+     * 挂坠只在“恢复出厂并睡眠”指令后深睡，见 do_factory_reset() */
     const bool bound = ble_service_is_bound();
-    if (!bound && !bsp_board_woken_by_key()) {
-        ESP_LOGI(TAG, "not paired, waiting for a key press");
-        sleep_until_key("NOT PAIRED");
-        ESP_LOGW(TAG, "deep sleep disabled, opening pairing now");
-    }
+    const bool woken_by_key = bsp_board_woken_by_key();
 
     /* 1. 存储：控制器自己的设置、问候队列、录音槽、收件箱 */
     esp_err_t ret = esp32s3_nvs_open(NVS_NAMESPACE, &g_app.nvs);
@@ -484,6 +493,12 @@ esp_err_t app_controller_start(void)
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "audio unavailable: %s", esp_err_to_name(ret));
         indicators_notify_fault();
+    }
+    /* 从睡眠被按键唤醒：响唤醒提示音。按键任务最后才启动、以当时的按键状态为起点，
+     * 所以唤醒用的这一次按键不会再触发别的功能 */
+    if (g_app.audio_ok && woken_by_key) {
+        ESP_LOGI(TAG, "woken by key");
+        player_wake_chime();
     }
 
     /* 生产测试层：平时阻塞，只在 TEST_MODE 后工作；失败不影响业务 */
@@ -546,6 +561,12 @@ void app_controller_get_snapshot(app_snapshot_t *out)
 void app_controller_factory_reset(void)
 {
     const app_event_t event = {.type = APP_EVT_FACTORY_RESET};
+    post(&event, 100);
+}
+
+void app_controller_factory_reset_sleep(void)
+{
+    const app_event_t event = {.type = APP_EVT_FACTORY_SLEEP};
     post(&event, 100);
 }
 

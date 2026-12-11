@@ -71,6 +71,10 @@ static int cmd_factory(int argc, char **argv)
 
 static int cmd_quiet(int argc, char **argv)
 {
+    if (!APP_QUIET_MODE_ENABLED) {
+        ESP_LOGW(TAG, "quiet mode is disabled (APP_QUIET_MODE_ENABLED = 0)");
+        return 1;
+    }
     hold(BUTTON_HELLO | BUTTON_VOICE, APP_BTN_QUIET_MS + 500);
     return 0;
 }
@@ -173,6 +177,14 @@ static int cmd_reset(int argc, char **argv)
     return 0;
 }
 
+/* 出货：恢复出厂后深睡，任一按键唤醒（响提示音、开放配对）。挂坠只通过这条指令睡眠 */
+static int cmd_ship(int argc, char **argv)
+{
+    ESP_LOGW(TAG, "factory reset, then deep sleep until a key press");
+    app_controller_factory_reset_sleep();
+    return 0;
+}
+
 static int cmd_ota(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "confirm") == 0) {
@@ -208,7 +220,7 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"press", "press key2 (no release)", cmd_press},
     {"release", "release key2", cmd_release},
     {"factory", "hold both keys 8 s (factory reset)", cmd_factory},
-    {"quiet", "hold both keys 5.5 s (quiet mode)", cmd_quiet},
+    {"quiet", "hold both keys 5.5 s (quiet mode, if enabled)", cmd_quiet},
     {"tone", "tone [ms]: add a test tone message", cmd_tone},
     {"fh", "fh <s>: fast-forward family hello timer", cmd_fh},
     {"inbox", "print the playlist", cmd_inbox},
@@ -217,7 +229,8 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"bat", "bat | bat cal <meter mV> | bat reset: battery voltage", cmd_bat},
     {"ota", "ota [confirm | rollback]: OTA partition & rollback status", cmd_ota},
     {"rainbow", "rainbow [ms] | rainbow off: RGB test", cmd_rainbow},
-    {"reset", "factory reset now", cmd_reset},
+    {"reset", "factory reset now, then restart", cmd_reset},
+    {"ship", "factory reset, then sleep until a key press (shipping)", cmd_ship},
 };
 
 void debug_console_start(void)

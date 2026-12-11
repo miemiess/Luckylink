@@ -20,12 +20,22 @@
 #define STOP_TIMEOUT_MS     500
 #define DING_MS             400
 #define DING_BYTES          (LL_AUDIO_BYTES_PER_SEC / 1000 * DING_MS)
+#define WAKE_MS             650     /* 唤醒提示音：两个上行的音，第二个在 WAKE_NOTE_MS 处响起 */
+#define WAKE_NOTE_MS        180
+#define WAKE_BYTES          (LL_AUDIO_BYTES_PER_SEC / 1000 * WAKE_MS)
+
+/* 内置提示音：不读收件箱、不回调 */
+typedef enum {
+    SOUND_NONE = 0,     /* 播放收件箱里的留言 */
+    SOUND_DING,         /* “叮”：列表为空、短按播放关闭 */
+    SOUND_WAKE,         /* “叮咚”（上行）：从睡眠或静默唤醒 */
+} builtin_sound_t;
 
 typedef struct {
     uint32_t msg_id;
     uint32_t size;
     uint32_t token;
-    bool ding;          /* 内置提示音，不读收件箱、不回调 */
+    builtin_sound_t sound;
 } play_command_t;
 
 static const char *TAG = "player";
@@ -42,12 +52,27 @@ static esp_err_t s_start_result;
 
 static int16_t s_mono[CHUNK_SAMPLES];
 
+/* 一个带 3 ms 起音、指数衰减的音（加一点二次泛音），t 为该音开始后的秒数 */
+static float bell(float freq, float t, float decay)
+{
+    if (t < 0.0f) return 0.0f;
+    const float env = expf(-t * decay) * (t < 0.003f ? t / 0.003f : 1.0f);
+    return env * (sinf(2.0f * (float)M_PI * freq * t) + 0.3f * sinf(4.0f * (float)M_PI * freq * t));
+}
+
 /* 读一块单声道 PCM 到 s_mono，返回样本数；出错返回 -1。音量和左右声道由功放驱动处理 */
 static int load_chunk(const play_command_t *command, uint32_t offset)
 {
     uint32_t len = command->size - offset;
     if (len > CHUNK_BYTES) len = CHUNK_BYTES;
-    if (command->ding) {
+    if (command->sound == SOUND_WAKE) {
+        /* “叮咚”：C6 → G6，第二个音在前一个还没完全消失时响起，听起来是“醒来了” */
+        for (uint32_t i = 0; i < len / 2; ++i) {
+            const float t = (float)(offset / 2 + i) / LL_AUDIO_SAMPLE_RATE;
+            const float wave = bell(1046.5f, t, 9.0f) + bell(1568.0f, t - WAKE_NOTE_MS / 1000.0f, 7.0f);
+            s_mono[i] = (int16_t)(8000.0f * wave);
+        }
+    } else if (command->sound == SOUND_DING) {
         /* “叮”：1318 Hz 加一点 2637 Hz 泛音，指数衰减 */
         for (uint32_t i = 0; i < len / 2; ++i) {
             const float t = (float)(offset / 2 + i) / LL_AUDIO_SAMPLE_RATE;
@@ -80,7 +105,7 @@ static void finish(const play_command_t *command, bool error)
     };
     if (stopped_by_request) {
         xSemaphoreGive(s_stopped);
-    } else if (!command->ding) {
+    } else if (command->sound == SOUND_NONE) {
         s_callback(&finished);
     }
 }
@@ -201,7 +226,8 @@ bool player_active(void)
     return s_playing;
 }
 
-void player_ding(void)
+/* 播放内置提示音：正在播放时不打断，直接放弃 */
+static void play_builtin(builtin_sound_t sound, uint32_t size)
 {
     portENTER_CRITICAL(&s_mux);
     const bool busy = s_playing;
@@ -211,6 +237,16 @@ void player_ding(void)
     }
     portEXIT_CRITICAL(&s_mux);
     if (busy) return;
-    const play_command_t command = {.size = DING_BYTES, .ding = true};
+    const play_command_t command = {.size = size, .sound = sound};
     if (xQueueSend(s_queue, &command, 0) != pdTRUE) s_playing = false;
+}
+
+void player_ding(void)
+{
+    play_builtin(SOUND_DING, DING_BYTES);
+}
+
+void player_wake_chime(void)
+{
+    play_builtin(SOUND_WAKE, WAKE_BYTES);
 }

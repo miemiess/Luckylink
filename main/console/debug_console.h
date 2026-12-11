@@ -11,7 +11,8 @@
  *   uid              打印 BLE INFO.device_id（LUCKYLINK_UID=<32 位小写 hex>）
  *   status           打印当前状态
  *   rainbow [毫秒] / rainbow off   RGB 灯彩虹测试
- *   reset            直接恢复出厂
+ *   reset            直接恢复出厂，然后重启
+ *   ship             恢复出厂并睡眠（出货），任一按键唤醒；挂坠只通过它（或 BLE TEST_MODE arg0=2）睡眠
  *   help             列出全部命令
  * 命令表和行读取由 ESP32S3_Luca_BSP 的 esp32s3_console 实现；
  * 模拟的按键和真实按键走同一条去抖和业务路径。

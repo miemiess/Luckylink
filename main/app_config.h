@@ -39,7 +39,11 @@
 #define APP_BTN_LONG_PRESS_MS           600     /* 按键2：达到此时长为长按（录音） */
 #define APP_BTN_QUIET_MS                5000    /* 两个键同时按住此时长：静默模式（必须小于恢复出厂） */
 #define APP_BTN_FACTORY_RESET_MS        8000    /* 两个键同时按住此时长：恢复出厂 */
-#define APP_PAIRING_WINDOW_S            120     /* 唤醒后开放配对的时长（规范 7.2） */
+#define APP_PAIRING_WINDOW_S            120     /* 未绑定时开放配对的时长，到期自动重开（规范 7.2） */
+/* 静默模式（两键按住 5 秒后松开进入：不广播、灯灭，任一键唤醒）：暂时屏蔽（2026-12-11），代码保留，改 1 恢复。
+ * 屏蔽期间两键按住 5 秒什么都不做（按满 8 秒仍是恢复出厂），未绑定时配对窗口到期直接重开。
+ * 挂坠只在“恢复出厂并睡眠”指令（串口 ship、BLE TEST_MODE arg0=2）后深睡，任一按键唤醒 */
+#define APP_QUIET_MODE_ENABLED          0
 
 /* ---------------- 电池（规范第 11 节）---------------- */
 /* 0：只按需读取（BLE READ_BATTERY、调试命令 bat、生产测试），不启动周期采样任务。

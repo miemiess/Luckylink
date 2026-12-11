@@ -81,8 +81,9 @@ ll_status_t app_test_cmd_mode(const ll_control_t *c)
             return LL_IO_ERROR;
         }
         if (c->arg0 == LL_TEST_MODE_EXIT_RESET) {
-            ESP_LOGW(TAG, "production test finished, factory reset requested");
-            app_controller_factory_reset();     /* 排在本条应答之后执行 */
+            /* 生产测试结束、装箱：恢复出厂并睡眠，用户按任一键唤醒后配对 */
+            ESP_LOGW(TAG, "production test finished, factory reset + sleep requested");
+            app_controller_factory_reset_sleep();   /* 排在本条应答之后执行 */
         }
         return LL_OK;
     }

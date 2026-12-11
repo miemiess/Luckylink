@@ -51,7 +51,7 @@ typedef enum {
     /* 诊断 */
     LL_OP_RGB_TEST      = 0x50,     /* arg0 = 1 彩虹 / 0 停止；arg1 = 一圈毫秒数，0 为默认 */
     /* 生产测试（Docs/生产测试.md）：测试模式下业务暂停，按 TEST_RUN 逐项测试硬件 */
-    LL_OP_TEST_MODE     = 0x51,     /* obj=UNIX 时间（记结果用，可 0）；arg0=1 进入 / 0 退出 / 2 退出并恢复出厂；
+    LL_OP_TEST_MODE     = 0x51,     /* obj=UNIX 时间（记结果用，可 0）；arg0=1 进入 / 0 退出 / 2 退出、恢复出厂并睡眠（任一键唤醒）；
                                      * 退出时 arg1=结果 0 不记录 / 1 通过 / 2 不通过，arg2=不通过项位图 */
     LL_OP_TEST_RUN      = 0x52,     /* obj=测试项 ll_test_item_t；arg0..arg2=参数（见各项说明） */
     LL_OP_TEST_STOP     = 0x53,     /* 中止当前测试项，灯灭、声停 */
@@ -228,7 +228,7 @@ static inline uint32_t ll_test_report_obj(uint8_t item, uint8_t field, bool fina
 /* TEST_MODE.arg0 */
 #define LL_TEST_MODE_EXIT       0
 #define LL_TEST_MODE_ENTER      1
-#define LL_TEST_MODE_EXIT_RESET 2       /* 退出并恢复出厂（生产测试结束，交给用户绑定） */
+#define LL_TEST_MODE_EXIT_RESET 2       /* 退出、恢复出厂并深睡（生产测试结束装箱；用户按任一键唤醒后绑定） */
 
 typedef struct {
     uint8_t version;

@@ -13,6 +13,7 @@
 用法见 README，常用：
     python tools/luckylink_app.py              连接并一直运行
     python tools/luckylink_app.py --selftest   只自检协议编解码
+    python tools/luckylink_app.py --factory-sleep   恢复出厂并睡眠（装箱），任一键唤醒
 """
 import argparse
 import asyncio
@@ -66,6 +67,7 @@ OP_MSG_DELETE = 0x44
 OP_SET_PLAY_MODE = 0x45
 OP_MSG_MOVE = 0x46
 OP_RGB_TEST = 0x50
+OP_TEST_MODE = 0x51
 OP_READ_BATTERY = 0x54
 OP_OTA_BEGIN = 0x60
 OP_OTA_COMMIT = 0x61
@@ -552,6 +554,19 @@ class Session:
                 self.args._ota_done = True
                 self.should_exit = True
                 return
+
+        if self.args.factory_sleep:
+            # 恢复出厂并睡眠（装箱）：先进测试模式，再 TEST_MODE arg0=2 退出、恢复出厂、深睡，任一键唤醒
+            res = await self.request(OP_TEST_MODE, arg0=1)
+            if res["status"] == 0:
+                res = await self.request(OP_TEST_MODE, arg0=2)
+            print(f"恢复出厂并睡眠：{status_name(res['status'])}")
+            if res["status"] == 0:
+                print("  挂坠清除绑定后进入深睡，按任一键唤醒（响唤醒提示音、开放配对）。"
+                      "电脑上的旧配对已失效，下次连接前先用 --unpair 删除。")
+            self.args._finished = True
+            self.should_exit = True
+            return
 
         if self.args.rainbow:
             on = self.args.rainbow != "off"
@@ -1093,7 +1108,8 @@ async def main_async(args) -> int:
     from bleak.exc import BleakError
 
     stop_at = time.monotonic() + args.duration if args.duration else 0.0
-    while (not stop_at or time.monotonic() < stop_at) and not getattr(args, "_ota_done", False):
+    while (not stop_at or time.monotonic() < stop_at) and not getattr(args, "_ota_done", False) \
+            and not getattr(args, "_finished", False):
         print("正在扫描 LuckyLink 设备……")
         device = await find_device(args)
         if device is None:
@@ -1145,6 +1161,8 @@ def main() -> int:
     parser.add_argument("--rainbow", metavar="on|off|毫秒",
                         help="RGB 灯彩虹色循环测试：on 开（一圈 3 秒）、off 关，或给一圈的毫秒数 500..60000")
     parser.add_argument("--battery", action="store_true", help="连接后即时读一次电池电压（READ_BATTERY）")
+    parser.add_argument("--factory-sleep", action="store_true",
+                        help="恢复出厂并睡眠（装箱用，任一键唤醒）后退出：TEST_MODE 进入，再 arg0=2 退出")
     parser.add_argument("--play-mode", choices=["on", "off"],
                         help="设置挂坠按键2短按播放开关")
     parser.add_argument("--clear-list", action="store_true",
