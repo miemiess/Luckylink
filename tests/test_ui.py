@@ -62,12 +62,12 @@ def test_window_scan_connect_reconnect_and_offline_queue(tmp_path, monkeypatch):
     try:
         wait_until(lambda: window.snap.get("phase") == "未连接")
         window.scan.click()
-        wait_until(lambda: window.device_table.rowCount() == 1 and window.device_table.cellWidget(0, 9) is not None)
+        wait_until(lambda: window.device_table.rowCount() == 1 and window.device_table.cellWidget(0, 4) is not None)
         assert "未读取" in window.metrics.text()
         assert "0 V" not in window.metrics.text()
 
         # 点击行内“连接”按钮
-        window.device_table.cellWidget(0, 9).click()
+        window.device_table.cellWidget(0, 4).click()
         wait_until(lambda: window.snap.get("ready"))
         assert window.refresh.isEnabled() and window.greet.isEnabled()
         assert [row[0] for row in window.playlist.values] == [9, 3]
@@ -83,7 +83,7 @@ def test_window_scan_connect_reconnect_and_offline_queue(tmp_path, monkeypatch):
         assert not window.move_up.isEnabled() and window.move_down.isEnabled()
         window.move_down.click()
         wait_until(lambda: [row[0] for row in window.playlist.values] == [3, 9])
-        assert "版本 2" in window.space.text()
+        assert "v2" in window.space.text()
 
         # 功能测试窗口：RGB + BatteryTest
         rgb = window.tests.sections["rgb"]
@@ -116,7 +116,7 @@ def test_window_scan_connect_reconnect_and_offline_queue(tmp_path, monkeypatch):
         wait_until(lambda: len(connections) == 2 and window.snap["ready"])
 
         # 点击行内“断开”按钮（手动断开不再重连）
-        window.device_table.cellWidget(0, 9).click()
+        window.device_table.cellWidget(0, 4).click()
         wait_until(lambda: window.snap.get("phase") == "已断开")
         assert not window.refresh.isEnabled()
         assert not rgb.start.isEnabled() and not rgb.period.isEnabled()
@@ -125,7 +125,7 @@ def test_window_scan_connect_reconnect_and_offline_queue(tmp_path, monkeypatch):
         window.greet.click()
         wait_until(lambda: window.app_hellos.rowCount() == 1)
         assert window.app_hellos.item(0, 2).text() == "排队"
-        window.device_table.cellWidget(0, 9).click()
+        window.device_table.cellWidget(0, 4).click()
         wait_until(lambda: window.app_hellos.item(0, 2).text() == "待确认")
         board = connections[-1]
         worker.loop.call_soon_threadsafe(board.emit, Kind.APP_HELLO_RESULT, 1, 0, 120)

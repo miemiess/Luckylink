@@ -9,8 +9,8 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+    QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
     QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -22,56 +22,69 @@ from .storage import COMPLETE, FAILED, QUEUED
 
 
 STYLE = """
-QMainWindow, QDialog { background: #f4f6f8; color: #1c3041; }
-QLabel, QCheckBox { color: #243c4d; }
-QGroupBox { background: white; color: #243c4d; border: 1px solid #ced9df; border-radius: 7px;
-            margin-top: 12px; padding: 10px 5px 4px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #243c4d; background: #f4f6f8; }
-QGroupBox#uplink, QGroupBox#downlink { border-width: 2px; margin-top: 14px; padding-top: 16px; }
-QGroupBox#uplink { border-color: #278478; }
-QGroupBox#downlink { border-color: #4778a8; }
-QGroupBox#uplink::title, QGroupBox#downlink::title { color: white; border-radius: 4px; padding: 2px 10px; }
-QGroupBox#uplink::title { background: #14665d; }
-QGroupBox#downlink::title { background: #315e8b; }
-QPushButton, QComboBox, QLineEdit, QSpinBox { background: white; border: 1px solid #b9c8d0;
-    border-radius: 4px; padding: 4px 8px; color: #193748; }
-QPushButton:hover { background: #e6f2f1; border-color: #41938c; }
-QPushButton:disabled, QComboBox:disabled { background: #f2f5f6; color: #88959c; border-color: #dfe5e8; }
-QPushButton[primary="true"]:enabled { color: white; background: #096e68; border-color: #096e68; }
-QTabWidget::pane { border: 1px solid #d8e0e4; background: white; }
-QTabBar::tab { background: #edf2f4; color: #324959; padding: 6px 14px; }
-QGroupBox#uplink QTabBar::tab:selected { background: #14665d; color: white; }
-QGroupBox#downlink QTabBar::tab:selected { background: #315e8b; color: white; }
-QTableWidget { background: white; color: #182d3b; alternate-background-color: #f2f6f8;
-    border: 0; gridline-color: #e2e8eb; selection-background-color: #294e68; selection-color: white; }
-QHeaderView::section { background: #edf2f4; border: 0; padding: 6px; color: #3e5563; }
-QGroupBox#uplink QHeaderView::section { background: #d7ede8; color: #124d46; }
-QGroupBox#downlink QHeaderView::section { background: #dfebf6; color: #234b73; }
-QPlainTextEdit { background: #172932; color: #dce8e9; border: 0; border-radius: 4px; padding: 4px; }
-QSplitter::handle { background: #e3e9eb; }
+QMainWindow, QDialog { background: #f3f6f9; color: #1a2c38; font-family: "Microsoft YaHei UI"; }
+QLabel, QCheckBox { color: #243947; }
+QFrame#card { background: #ffffff; border: 1px solid #dde4ea; border-radius: 8px; }
+QFrame#topbar { background: #ffffff; border-bottom: 1px solid #dde4ea; }
+QLabel#brand { font-size: 18px; font-weight: 700; color: #0b6e68; }
+QLabel#sectionTitle { font-size: 13px; font-weight: 600; color: #1a2c38; }
+QLabel#deviceTitle { font-size: 16px; font-weight: 700; color: #162936; }
+QLabel#muted { color: #647785; font-size: 12px; }
+QLabel#badge { background: #e6f4f1; color: #0c635d; border-radius: 10px; padding: 3px 10px; font-weight: 600; }
+QLabel#badgeOff { background: #edf1f5; color: #5c707e; border-radius: 10px; padding: 3px 10px; font-weight: 600; }
+QPushButton { background: #ffffff; border: 1px solid #cbd5dd; border-radius: 5px;
+    padding: 5px 11px; color: #1d3544; }
+QPushButton:hover { background: #eef6f5; border-color: #3f9690; }
+QPushButton:disabled { background: #f4f7f9; color: #96a4ae; border-color: #e2e8ed; }
+QPushButton[primary="true"]:enabled { color: #ffffff; background: #0b726c; border-color: #0b726c; font-weight: 600; }
+QPushButton[primary="true"]:hover { background: #085c57; border-color: #085c57; }
+QPushButton[ghost="true"] { border: none; background: transparent; color: #0b726c; padding: 2px 6px; }
+QPushButton[ghost="true"]:hover { background: #e8f3f2; }
+QComboBox, QLineEdit, QSpinBox { background: #ffffff; border: 1px solid #cbd5dd;
+    border-radius: 5px; padding: 4px 8px; color: #1d3544; }
+QTabWidget::pane { border: 1px solid #dde4ea; border-radius: 6px; background: #ffffff; top: -1px; }
+QTabBar::tab { background: #eaf0f4; color: #435968; padding: 7px 16px; margin-right: 3px;
+    border-top-left-radius: 6px; border-top-right-radius: 6px; }
+QTabBar::tab:selected { background: #ffffff; color: #0b6e68; font-weight: 600; border: 1px solid #dde4ea; border-bottom: none; }
+QTableWidget { background: #ffffff; color: #1a2c38; alternate-background-color: #f8fafc;
+    border: 1px solid #e6ecf0; border-radius: 5px; gridline-color: #edf2f5;
+    selection-background-color: #e2f1ef; selection-color: #103b37; }
+QHeaderView::section { background: #f5f8fa; border: none; border-bottom: 1px solid #e2e8ed;
+    padding: 6px 8px; color: #516674; font-weight: 600; }
+QPlainTextEdit { background: #14222b; color: #d6e4e8; border: none; border-radius: 5px; padding: 6px; }
+QSplitter::handle { background: #e2e8ed; }
+QMenu { background: #ffffff; border: 1px solid #cfd9e0; padding: 4px; }
+QMenu::item { padding: 6px 20px; border-radius: 4px; }
+QMenu::item:selected { background: #e6f4f1; color: #0b6e68; }
 """
 
 
-def button(label, fn, layout, primary=False):
+def button(label, fn, layout, primary=False, ghost=False):
     item = QPushButton(label)
-    item.setProperty("primary", primary)
+    if primary:
+        item.setProperty("primary", True)
+    if ghost:
+        item.setProperty("ghost", True)
     item.clicked.connect(lambda checked=False: fn())
     layout.addWidget(item)
     return item
 
 
-def toolbar(layout):
+def hbox(parent_layout=None, spacing=6):
     row = QHBoxLayout()
-    row.setSpacing(6)
-    layout.addLayout(row)
+    row.setSpacing(spacing)
+    if parent_layout is not None:
+        parent_layout.addLayout(row)
     return row
 
 
-def panel(title):
-    box = QGroupBox(title)
-    layout = QVBoxLayout(box)
-    layout.setSpacing(8)
-    return box, layout
+def card(margins=(12, 10, 12, 10), spacing=8):
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(*margins)
+    layout.setSpacing(spacing)
+    return frame, layout
 
 
 def stamp(value):
@@ -141,14 +154,14 @@ class BatteryBatchDialog(QDialog):
                 r["main_state"],
                 time_only(r["read_at"]),
             )
-            color = QColor("#13594f" if r["ok"] else "#b3261e")
+            color = QColor("#0c635d" if r["ok"] else "#b3261e")
             for j, val in enumerate(vals):
                 item = QTableWidgetItem(str(val))
                 if j in (2, 3):
                     item.setForeground(color)
                 table.setItem(i, j, item)
         layout.addWidget(table, 1)
-        bar = toolbar(layout)
+        bar = hbox(layout)
         button("导出 CSV…", self.export_csv, bar, True)
         bar.addStretch()
         button("关闭", self.accept, bar)
@@ -179,14 +192,14 @@ class BatchResultDialog(QDialog):
         self.resize(680, 320)
         layout = QVBoxLayout(self)
         table = QTableWidget(len(results), 4)
-        table.setHorizontalHeaderLabels(["名称", "device_id", "结果", "说明"])
+        table.setHorizontalHeaderLabels(["名称", "ID", "结果", "说明"])
         table.verticalHeader().hide()
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setAlternatingRowColors(True)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         table.horizontalHeader().setStretchLastSection(True)
         for i, r in enumerate(results):
-            color = QColor("#13594f" if r["ok"] else "#b3261e")
+            color = QColor("#0c635d" if r["ok"] else "#b3261e")
             for j, val in enumerate((r["name"], r["device_id"][-4:].upper() if r["device_id"] else "—",
                                      r["status"], r["detail"])):
                 item = QTableWidgetItem(str(val))
@@ -194,12 +207,13 @@ class BatchResultDialog(QDialog):
                     item.setForeground(color)
                 table.setItem(i, j, item)
         layout.addWidget(table, 1)
-        bar = toolbar(layout)
+        bar = hbox(layout)
         bar.addStretch()
         button("关闭", self.accept, bar)
 
 
-DEVICE_COLS = ["", "名称", "ID", "连接状态", "主状态", "电压与读取时间", "MTU", "传输进度", "列表", "操作"]
+SIDEBAR_COLS = ["", "设备", "状态", "电压", "操作"]
+OVERVIEW_COLS = ["名称", "ID", "连接状态", "主状态", "电压与读取时间", "MTU", "传输进度", "列表", "操作"]
 
 
 class Window(QMainWindow):
@@ -214,186 +228,246 @@ class Window(QMainWindow):
         self.scanning_now = False
         self.recording_now = False
         self.record_targets = []
-        self.logs = deque(maxlen=3000)  # (key, prefix, raw, line)
-        self.log_filter_key = ""        # "" = 全部设备
+        self.logs = deque(maxlen=3000)
+        self.log_filter_key = ""
         self.window_size, self.up_loss, self.down_loss = 8, 0, 0
         self.max_connections, self.max_audio, self.battery_poll_s = 5, 2, 0
 
-        self.setWindowTitle("LuckyLink · 多设备挂坠测试上位机")
-        self.resize(1280, 860)
-        self.setMinimumSize(960, 640)
+        self.setWindowTitle("LuckyLink 上位机")
+        self.resize(1220, 800)
+        self.setMinimumSize(940, 620)
         self.setStyleSheet(STYLE)
 
-        base = QWidget()
-        self.setCentralWidget(base)
-        layout = QVBoxLayout(base)
-        layout.setContentsMargins(14, 8, 14, 8)
-        layout.setSpacing(6)
+        root = QWidget()
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # 标题栏
-        title = toolbar(layout)
-        name = QLabel("LuckyLink")
-        name.setStyleSheet("font-size:22px; font-weight:700; color:#075f59")
-        title.addWidget(name)
-        title.addWidget(QLabel("多设备挂坠测试上位机"))
-        title.addStretch()
-        self.tests_btn = button("功能测试", self.open_tests, title)
-        self.production_btn = button("生产测试", self.open_production, title)
-        self.phase = QLabel("在线 0 / 共 0 台")
-        self.phase.setStyleSheet("background:#dfedea; color:#13594f; border-radius:4px; padding:4px 12px")
-        title.addWidget(self.phase)
+        # ---- 1. 顶部精简栏 ----
+        topbar = QFrame()
+        topbar.setObjectName("topbar")
+        top_row = QHBoxLayout(topbar)
+        top_row.setContentsMargins(16, 10, 16, 10)
+        top_row.setSpacing(10)
+        brand = QLabel("LuckyLink")
+        brand.setObjectName("brand")
+        top_row.addWidget(brand)
+        self.phase = QLabel("在线 0 / 0")
+        self.phase.setObjectName("badgeOff")
+        top_row.addWidget(self.phase)
+        top_row.addStretch()
+        self.scan = button("扫描设备", lambda: self.call("scan"), top_row, primary=True)
+        self.tests_btn = button("功能测试", self.open_tests, top_row)
+        self.production_btn = button("生产测试", self.open_production, top_row)
+        self.settings_btn = button("设置", self.settings, top_row)
+        outer.addWidget(topbar)
 
-        # 主垂直分割：设备表 / 当前设备详情 / 通信日志
-        vertical = QSplitter(Qt.Orientation.Vertical)
-        layout.addWidget(vertical, 1)
+        # ---- 2. 主内容区（左设备侧栏 + 右工作区） ----
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(12, 10, 12, 10)
+        body_layout.setSpacing(8)
+        outer.addWidget(body, 1)
 
-        # ---- 上部：多设备表格 + 批量操作 ----
-        dev_box, dev_layout = panel("蓝牙设备（单击切换当前查看设备，勾选用于批量操作）")
-        vertical.addWidget(dev_box)
+        main_split = QSplitter(Qt.Orientation.Horizontal)
+        body_layout.addWidget(main_split, 1)
 
-        top_bar = toolbar(dev_layout)
-        self.scan = button("扫描设备", lambda: self.call("scan"), top_bar, True)
-        self.unpair = button("删除当前配对", self.remove_pair, top_bar)
-        self.select_all_ready = button("全选就绪", self.check_all_ready, top_bar)
-        self.clear_checks = button("取消全选", self.uncheck_all, top_bar)
-        top_bar.addSpacing(12)
-        self.auto_bat = QCheckBox("空闲定时读电压")
-        self.auto_bat.toggled.connect(self.toggle_battery_poll)
-        top_bar.addWidget(self.auto_bat)
-        self.auto_bat_sec = QSpinBox()
-        self.auto_bat_sec.setRange(30, 3600)
-        self.auto_bat_sec.setSingleStep(30)
-        self.auto_bat_sec.setValue(60)
-        self.auto_bat_sec.setSuffix(" s")
-        self.auto_bat_sec.valueChanged.connect(lambda _: self.apply_battery_poll())
-        top_bar.addWidget(self.auto_bat_sec)
-        top_bar.addStretch()
-        tip = QLabel("首次绑定：长按 BOOT 5 秒看到 PAIRING 后 60 秒内逐台连接")
-        tip.setStyleSheet("color:#526675")
-        top_bar.addWidget(tip)
+        # ==== 左侧：设备侧栏 ====
+        side_card, side = card((10, 10, 10, 10), 8)
+        side_card.setMinimumWidth(330)
+        main_split.addWidget(side_card)
 
-        self.device_table = QTableWidget(0, len(DEVICE_COLS))
-        self.device_table.setHorizontalHeaderLabels(DEVICE_COLS)
+        side_head = hbox(side)
+        t_lbl = QLabel("挂坠列表")
+        t_lbl.setObjectName("sectionTitle")
+        side_head.addWidget(t_lbl)
+        side_head.addStretch()
+        button("全选就绪", self.check_all_ready, side_head, ghost=True)
+        button("清空勾选", self.uncheck_all, side_head, ghost=True)
+
+        self.device_table = QTableWidget(0, len(SIDEBAR_COLS))
+        self.device_table.setHorizontalHeaderLabels(SIDEBAR_COLS)
         self.device_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.device_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.device_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.device_table.setAlternatingRowColors(True)
         self.device_table.setShowGrid(False)
         self.device_table.verticalHeader().hide()
-        self.device_table.verticalHeader().setDefaultSectionSize(30)
-        header = self.device_table.horizontalHeader()
-        for col in range(len(DEVICE_COLS)):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        self.device_table.verticalHeader().setDefaultSectionSize(32)
+        hdr = self.device_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.device_table.itemChanged.connect(self.on_device_check_changed)
         self.device_table.currentCellChanged.connect(self.on_device_row_changed)
-        dev_layout.addWidget(self.device_table, 1)
+        side.addWidget(self.device_table, 1)
 
-        batch_bar = toolbar(dev_layout)
-        batch_lbl = QLabel("批量操作（勾选且就绪）：")
-        batch_lbl.setStyleSheet("color:#315e8b; font-weight:600")
-        batch_bar.addWidget(batch_lbl)
-        self.b_battery = button("读取电压", lambda: self.run_batch("batch_battery"), batch_bar, True)
-        self.b_status = button("GET_STATUS", lambda: self.run_batch("batch_status"), batch_bar)
-        self.b_ping = button("PING", lambda: self.run_batch("batch_ping"), batch_bar)
-        self.b_rgb_on = button("RGB 开", lambda: self.run_batch("batch_rgb", True, 3000), batch_bar)
-        self.b_rgb_off = button("RGB 停", lambda: self.run_batch("batch_rgb", False, 0), batch_bar)
-        self.b_hello = button("打个招呼", lambda: self.run_batch("batch_hello"), batch_bar)
-        self.b_mode_on = button("短按开", lambda: self.run_batch("batch_mode", True), batch_bar)
-        self.b_mode_off = button("短按关", lambda: self.run_batch("batch_mode", False), batch_bar)
-        self.b_record = button("批量录音", self.batch_record, batch_bar)
-        self.b_wav = button("批量导入 WAV", self.batch_import_wav, batch_bar)
-        self.b_clear = button("清空列表", self.batch_clear_playlist, batch_bar)
-        batch_bar.addStretch()
+        # 精简批量操作区（仅 3 个按钮，告别满屏按钮）
+        batch_row = hbox(side, 6)
+        self.b_battery = button("批量读电压", lambda: self.run_batch("batch_battery"), batch_row, primary=True)
+        self.batch_menu_btn = QPushButton("批量命令 ▾")
+        self.batch_menu = QMenu(self)
+        self.batch_menu.addAction("读取状态（GET_STATUS）", lambda: self.run_batch("batch_status"))
+        self.batch_menu.addAction("PING", lambda: self.run_batch("batch_ping"))
+        self.batch_menu.addSeparator()
+        self.batch_menu.addAction("RGB 彩虹开始", lambda: self.run_batch("batch_rgb", True, 3000))
+        self.batch_menu.addAction("RGB 彩虹停止", lambda: self.run_batch("batch_rgb", False, 0))
+        self.batch_menu.addSeparator()
+        self.batch_menu.addAction("打个招呼（APP_HELLO）", lambda: self.run_batch("batch_hello"))
+        self.batch_menu.addAction("短按播放：开", lambda: self.run_batch("batch_mode", True))
+        self.batch_menu.addAction("短按播放：关", lambda: self.run_batch("batch_mode", False))
+        self.batch_menu.addSeparator()
+        self.b_record_act = self.batch_menu.addAction("批量录音留言…", self.batch_record)
+        self.batch_menu.addAction("批量导入 WAV…", self.batch_import_wav)
+        self.batch_menu.addSeparator()
+        self.batch_menu.addAction("清空播放列表…", self.batch_clear_playlist)
+        self.batch_menu_btn.setMenu(self.batch_menu)
+        batch_row.addWidget(self.batch_menu_btn)
+        self.unpair = button("删配对", self.remove_pair, batch_row)
 
-        # ---- 中部：当前设备信息 + 左右收发面板 ----
-        detail_holder = QWidget()
-        detail_layout = QVBoxLayout(detail_holder)
-        detail_layout.setContentsMargins(0, 0, 0, 0)
-        detail_layout.setSpacing(4)
-        vertical.addWidget(detail_holder)
+        tip = QLabel("首次绑定：长按 BOOT 5 秒看到 PAIRING 后逐台连接")
+        tip.setObjectName("muted")
+        tip.setWordWrap(True)
+        side.addWidget(tip)
 
-        info_bar = toolbar(detail_layout)
-        self.identity = QLabel("当前设备：未选择")
+        # ==== 右侧：聚焦工作区 + 底部日志 ====
+        right_split = QSplitter(Qt.Orientation.Vertical)
+        main_split.addWidget(right_split)
+
+        work_holder = QWidget()
+        work = QVBoxLayout(work_holder)
+        work.setContentsMargins(0, 0, 0, 0)
+        work.setSpacing(8)
+        right_split.addWidget(work_holder)
+
+        # 当前设备摘要卡片（2 行，清爽明了）
+        head_card, head_col = card((14, 10, 14, 10), 6)
+        work.addWidget(head_card)
+
+        r1 = hbox(head_col, 10)
+        self.dev_title = QLabel("未选择设备")
+        self.dev_title.setObjectName("deviceTitle")
+        r1.addWidget(self.dev_title)
+        self.dev_phase = QLabel("未连接")
+        self.dev_phase.setObjectName("badgeOff")
+        r1.addWidget(self.dev_phase)
+        self.identity = QLabel("点击左上角「扫描设备」发现挂坠")
+        self.identity.setObjectName("muted")
         self.identity.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        info_bar.addWidget(self.identity, 1)
+        r1.addWidget(self.identity, 1)
+        self.read_battery_btn = button("读取电压", lambda: self.call("read_battery", self.current_key), r1, primary=True)
+
+        r2 = hbox(head_col, 14)
         self.metrics = QLabel("电压：未读取    主状态：—")
-        info_bar.addWidget(self.metrics)
-        self.read_battery_btn = button("读取电压", lambda: self.call("read_battery", self.current_key), info_bar, True)
-
-        middle = QSplitter(Qt.Orientation.Horizontal)
-        detail_layout.addWidget(middle, 1)
-
-        up, left = panel("挂坠 → 电脑")
-        up.setObjectName("uplink")
-        middle.addWidget(up)
-        tabs = QTabWidget()
-        left.addWidget(tabs)
-        self.clips = Records(["编号", "时长", "进度", "接收状态"])
-        self.hellos = Records(["编号", "接收时间", "电池", "问候"])
-        tabs.addTab(self.clips, "录音")
-        tabs.addTab(self.hellos, "问候记录")
-        up_controls = toolbar(left)
-        self.play = button("播放", self.play_clip, up_controls)
-        self.folder = button("打开目录", self.open_folder, up_controls)
-        self.pause = button("暂停", lambda: self.call("pause", self.current_key), up_controls)
-        self.resume = button("继续接收", lambda: self.call("resume", self.current_key), up_controls)
-        up_controls.addStretch()
-
-        right_box, right = panel("电脑 → 挂坠")
-        right_box.setObjectName("downlink")
-        middle.addWidget(right_box)
-        send = toolbar(right)
-        self.greet = button("打个招呼", lambda: self.call("hello", self.current_key), send, True)
-        self.record = button("录音留言", lambda: self.call("record", self.current_key), send)
-        self.wav = button("导入 WAV", self.import_file, send)
-        send.addStretch()
-        self.mode = QCheckBox("挂坠短按按键2播放留言")
+        r2.addWidget(self.metrics)
+        self.space = QLabel("播放列表：—    可用：—")
+        self.space.setObjectName("muted")
+        r2.addWidget(self.space, 1)
+        self.mode = QCheckBox("短按按键2播放留言")
         self.mode.setChecked(True)
         self.mode.toggled.connect(lambda value: self.call("mode", self.current_key, value))
-        right.addWidget(self.mode)
-        self.space = QLabel("播放列表 —     可用容量 —")
-        right.addWidget(self.space)
-        out = self.out_tabs = QTabWidget()
+        r2.addWidget(self.mode)
+
+        # 3 个扁平一级 Tab（不再嵌套 GroupBox + TabWidget）
+        self.tabs = QTabWidget()
+        work.addWidget(self.tabs, 1)
+
+        # Tab 1: 播放列表与留言（下行）
+        tab_down = QWidget()
+        down_lay = QVBoxLayout(tab_down)
+        down_lay.setContentsMargins(10, 10, 10, 10)
+        down_lay.setSpacing(8)
+        down_bar = hbox(down_lay)
+        self.greet = button("打个招呼", lambda: self.call("hello", self.current_key), down_bar, primary=True)
+        self.record = button("录音留言", lambda: self.call("record", self.current_key), down_bar)
+        self.wav = button("导入 WAV", self.import_file, down_bar)
+        down_bar.addStretch()
+        self.refresh = button("刷新", lambda: self.call("inbox", self.current_key), down_bar)
+        self.move_up = button("上移", lambda: self.move_selected(-1), down_bar)
+        self.move_down = button("下移", lambda: self.move_selected(1), down_bar)
+        self.retry = button("重试", lambda: self.for_message("retry"), down_bar)
+        self.delete = button("删除", lambda: self.for_message("delete"), down_bar)
+
+        self.out_tabs = QTabWidget()
         self.playlist = Records(["编号", "时长", "列表状态"])
         self.messages = Records(["编号", "时长", "进度", "留言状态"])
         self.app_hellos = Records(["编号", "创建时间", "问候结果", "等待时长"])
-        out.addTab(self.playlist, "挂坠播放列表")
-        out.addTab(self.messages, "发送记录")
-        out.addTab(self.app_hellos, "家人问候")
-        right.addWidget(out, 1)
-        actions = toolbar(right)
-        self.refresh = button("刷新", lambda: self.call("inbox", self.current_key), actions)
-        self.move_up = button("上移", lambda: self.move_selected(-1), actions)
-        self.move_down = button("下移", lambda: self.move_selected(1), actions)
-        self.retry = button("重试", lambda: self.for_message("retry"), actions)
-        self.delete = button("删除", lambda: self.for_message("delete"), actions)
-        actions.addStretch()
-        middle.setSizes([520, 680])
+        self.out_tabs.addTab(self.playlist, "挂坠播放列表")
+        self.out_tabs.addTab(self.messages, "发送记录")
+        self.out_tabs.addTab(self.app_hellos, "家人问候")
+        down_lay.addWidget(self.out_tabs, 1)
+        self.tabs.addTab(tab_down, "发留言与播放列表")
 
-        # ---- 下部：通信日志（支持按设备过滤） ----
-        logbox, loglayout = panel("通信日志")
-        vertical.addWidget(logbox)
-        logbar = toolbar(loglayout)
-        logbar.addWidget(QLabel("过滤设备"))
+        # Tab 2: 挂坠录音与问候（上行）
+        tab_up = QWidget()
+        up_lay = QVBoxLayout(tab_up)
+        up_lay.setContentsMargins(10, 10, 10, 10)
+        up_lay.setSpacing(8)
+        up_bar = hbox(up_lay)
+        self.play = button("播放录音", self.play_clip, up_bar, primary=True)
+        self.folder = button("打开目录", self.open_folder, up_bar)
+        self.pause = button("暂停接收", lambda: self.call("pause", self.current_key), up_bar)
+        self.resume = button("继续接收", lambda: self.call("resume", self.current_key), up_bar)
+        up_bar.addStretch()
+
+        up_split = QSplitter(Qt.Orientation.Horizontal)
+        self.clips = Records(["编号", "时长", "进度", "接收状态"])
+        self.hellos = Records(["编号", "接收时间", "电池", "问候"])
+        up_split.addWidget(self.clips)
+        up_split.addWidget(self.hellos)
+        up_split.setSizes([420, 340])
+        up_lay.addWidget(up_split, 1)
+        self.tabs.addTab(tab_up, "挂坠录音与问候")
+
+        # Tab 3: 多设备总览（监控多台传输进度、MTU、电压与读取时间）
+        tab_all = QWidget()
+        all_lay = QVBoxLayout(tab_all)
+        all_lay.setContentsMargins(10, 10, 10, 10)
+        self.overview_table = QTableWidget(0, len(OVERVIEW_COLS))
+        self.overview_table.setHorizontalHeaderLabels(OVERVIEW_COLS)
+        self.overview_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.overview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.overview_table.setAlternatingRowColors(True)
+        self.overview_table.setShowGrid(False)
+        self.overview_table.verticalHeader().hide()
+        self.overview_table.verticalHeader().setDefaultSectionSize(30)
+        ov_hdr = self.overview_table.horizontalHeader()
+        for c in range(len(OVERVIEW_COLS)):
+            ov_hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+        ov_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        all_lay.addWidget(self.overview_table, 1)
+        self.tabs.addTab(tab_all, "多设备总览")
+
+        # 底部精简日志卡片
+        log_card, log_lay = card((10, 8, 10, 8), 6)
+        right_split.addWidget(log_card)
+        log_bar = hbox(log_lay)
+        lbl_log = QLabel("通信日志")
+        lbl_log.setObjectName("sectionTitle")
+        log_bar.addWidget(lbl_log)
         self.log_filter = QComboBox()
-        self.log_filter.setMinimumWidth(180)
+        self.log_filter.setMinimumWidth(160)
         self.log_filter.addItem("全部设备", "")
         self.log_filter.currentIndexChanged.connect(self.on_log_filter_changed)
-        logbar.addWidget(self.log_filter)
-        self.hex = QCheckBox("显示原始报文")
+        log_bar.addWidget(self.log_filter)
+        self.hex = QCheckBox("原始报文")
         self.hex.toggled.connect(self.toggle_raw)
-        logbar.addWidget(self.hex)
-        logbar.addStretch()
-        button("清空日志", self.clear_log, logbar)
+        log_bar.addWidget(self.hex)
+        log_bar.addStretch()
+        button("清空", self.clear_log, log_bar, ghost=True)
         self.console = QPlainTextEdit()
         self.console.setReadOnly(True)
         self.console.setFont(QFont("Consolas", 9))
         self.console.setMaximumBlockCount(2500)
-        loglayout.addWidget(self.console)
-        vertical.setSizes([210, 390, 170])
+        log_lay.addWidget(self.console, 1)
 
-        # 独立测试窗口
+        main_split.setSizes([355, 840])
+        right_split.setSizes([500, 175])
+
+        # 独立测试窗口与精简菜单栏
         self.tests = FunctionTests(self, self.call)
         self.production = ProductionTest(self, self.call, Path(worker.root) / "test_reports")
         self.debug_menu()
@@ -405,7 +479,7 @@ class Window(QMainWindow):
         self.record_clock = QTimer(self, interval=200)
         self.record_clock.timeout.connect(self.record_tick)
 
-        # 连接后台信号
+        # 绑定 Worker 信号
         worker.devices_snapshot.connect(self.update_devices)
         worker.device_detail.connect(self.update_detail)
         worker.lines.connect(self.append_logs)
@@ -438,22 +512,21 @@ class Window(QMainWindow):
         self.production.activateWindow()
 
     def debug_menu(self):
-        tests = self.menuBar().addMenu("功能测试")
-        tests.addAction("打开功能测试窗口…", self.open_tests)
-        tests.addAction("打开生产测试窗口…", self.open_production)
         menu = self.menuBar().addMenu("调试")
-        menu.addAction("传输窗口、丢包与并发设置…", self.settings)
-        self.manual = menu.addAction("手动发送命令…", self.manual_command)
+        menu.addAction("传输窗口、丢包、并发与定时读电压…", self.settings)
+        self.manual = menu.addAction("手动发送 CONTROL 命令…", self.manual_command)
         self.get_status = menu.addAction("读取状态（GET_STATUS）", lambda: self.call("command", self.current_key, Op.GET_STATUS))
         self.read_bat_act = menu.addAction("读取电压（READ_BATTERY）", lambda: self.call("read_battery", self.current_key))
         self.ping = menu.addAction("PING", lambda: self.call("command", self.current_key, Op.PING, 0, int(time.time()) & 0xffffffff))
         self.clear_list = menu.addAction("清空当前挂坠播放列表…", self.clear_playlist)
+        menu.addSeparator()
+        menu.addAction("重置上位机（删除所有绑定与本地数据）…", self.reset_host)
 
-    # ---------------- 设备表格与多选 ----------------
+    # ---------------- 设备列表 ----------------
 
     def set_scanning(self, active):
         self.scanning_now = active
-        self.scan.setText("正在扫描…" if active else "扫描设备")
+        self.scan.setText("扫描中…" if active else "扫描设备")
         self.enable_actions()
 
     def checked_ready_keys(self):
@@ -500,8 +573,18 @@ class Window(QMainWindow):
         else:
             self.call("connect", key)
 
+    @staticmethod
+    def _short_voltage(item):
+        bat = item.get("battery") or {}
+        if bat.get("status") == 0 and (bat.get("mv") or 0) > 0:
+            return f"{bat['mv'] / 1000:.2f} V"
+        if bat.get("status") == 13:
+            return "不支持"
+        if bat.get("status") == 10:
+            return "异常"
+        return "—"
+
     def update_devices(self, summaries):
-        # 键可能从临时 address 迁移为 device_id，保留勾选状态
         addr_to_key = {item["address"]: item["key"] for item in summaries}
         migrated = set()
         for k in self.checked_keys:
@@ -514,8 +597,12 @@ class Window(QMainWindow):
         self.summaries = list(summaries)
         self.summary_map = {item["key"]: item for item in summaries}
         ready_n = sum(1 for item in summaries if item["ready"])
-        self.phase.setText(f"在线 {ready_n} / 共 {len(summaries)} 台")
+        self.phase.setText(f"在线 {ready_n} / {len(summaries)}")
+        self.phase.setObjectName("badge" if ready_n > 0 else "badgeOff")
+        self.phase.style().unpolish(self.phase)
+        self.phase.style().polish(self.phase)
 
+        # 刷新左侧精简 5 列表格
         with QSignalBlocker(self.device_table):
             self.device_table.setRowCount(len(summaries))
             selected_row = -1
@@ -531,16 +618,7 @@ class Window(QMainWindow):
                 chk.setData(Qt.ItemDataRole.UserRole, key)
                 chk.setCheckState(Qt.CheckState.Checked if key in self.checked_keys else Qt.CheckState.Unchecked)
 
-                vals = (
-                    item["name"],
-                    item["short_id"],
-                    item["phase"],
-                    item["main_state"],
-                    item["battery_text"],
-                    str(item["mtu"]) if item["mtu"] else "—",
-                    item["transfer"],
-                    str(item["list_count"]),
-                )
+                vals = (item["name"], item["phase"], self._short_voltage(item))
                 for col, text in enumerate(vals, 1):
                     cell = self.device_table.item(row, col)
                     if cell is None:
@@ -548,32 +626,58 @@ class Window(QMainWindow):
                         self.device_table.setItem(row, col, cell)
                     elif cell.text() != text:
                         cell.setText(text)
-                    if col == 3:
-                        color = ("#13594f" if item["ready"] else
-                                 "#9a5b00" if item["active"] else "#526675")
+                    if col == 2:
+                        color = ("#0c635d" if item["ready"] else
+                                 "#b06a00" if item["active"] else "#6b7d8a")
                         cell.setForeground(QColor(color))
 
-                btn = self.device_table.cellWidget(row, 9)
+                btn = self.device_table.cellWidget(row, 4)
                 label = "断开" if item["active"] else "连接"
                 if btn is None or btn.property("dev_key") != key:
                     btn = QPushButton(label)
                     btn.setProperty("dev_key", key)
                     btn.setProperty("primary", not item["active"])
                     btn.clicked.connect(lambda checked=False, k=key: self._toggle_row_connection(k))
-                    self.device_table.setCellWidget(row, 9, btn)
-                else:
-                    if btn.text() != label:
-                        btn.setText(label)
-                        btn.setProperty("primary", not item["active"])
-                        btn.style().unpolish(btn)
-                        btn.style().polish(btn)
+                    self.device_table.setCellWidget(row, 4, btn)
+                elif btn.text() != label:
+                    btn.setText(label)
+                    btn.setProperty("primary", not item["active"])
+                    btn.style().unpolish(btn)
+                    btn.style().polish(btn)
+
             if selected_row >= 0:
                 self.device_table.selectRow(selected_row)
             elif summaries and not self.current_key:
                 self.current_key = summaries[0]["key"]
                 self.device_table.selectRow(0)
 
-        # 更新日志过滤器选项
+        # 刷新 Tab 3 多设备总览表
+        self.overview_table.setRowCount(len(summaries))
+        for row, item in enumerate(summaries):
+            key = item["key"]
+            ov_vals = (
+                item["name"], item["short_id"], item["phase"], item["main_state"],
+                item["battery_text"], str(item["mtu"]) if item["mtu"] else "—",
+                item["transfer"], str(item["list_count"]),
+            )
+            for col, text in enumerate(ov_vals):
+                cell = self.overview_table.item(row, col)
+                if cell is None:
+                    cell = QTableWidgetItem(text)
+                    self.overview_table.setItem(row, col, cell)
+                elif cell.text() != text:
+                    cell.setText(text)
+            btn = self.overview_table.cellWidget(row, 8)
+            label = "断开" if item["active"] else "连接"
+            if btn is None or btn.property("dev_key") != key:
+                btn = QPushButton(label)
+                btn.setProperty("dev_key", key)
+                btn.clicked.connect(lambda checked=False, k=key: self._toggle_row_connection(k))
+                self.overview_table.setCellWidget(row, 8, btn)
+            elif btn.text() != label:
+                btn.setText(label)
+
+        # 更新日志过滤器
         with QSignalBlocker(self.log_filter):
             prev = self.log_filter.currentData() or ""
             self.log_filter.clear()
@@ -594,27 +698,33 @@ class Window(QMainWindow):
         self.snap = snap
         dev = snap.get("device", {})
         if not key:
-            self.identity.setText("当前设备：未选择")
+            self.dev_title.setText("未选择设备")
+            self.dev_phase.setText("未连接")
+            self.dev_phase.setObjectName("badgeOff")
+            self.identity.setText("点击右上角「扫描设备」发现挂坠")
             self.metrics.setText("电压：未读取    主状态：—")
         else:
+            name = dev.get("name") or self.summary_map.get(key, {}).get("name", "—")
+            self.dev_title.setText(name)
+            self.dev_phase.setText(snap["phase"])
+            self.dev_phase.setObjectName("badge" if snap.get("ready") else "badgeOff")
             self.identity.setText(
-                f"当前：{dev.get('name') or self.summary_map.get(key, {}).get('name', '—')}    "
-                f"ID {dev.get('device_id', '—')}    固件 {dev.get('fw', '—')}    "
-                f"协议 v{snap['version']}    MTU {snap['mtu'] or '—'}    状态：{snap['phase']}"
+                f"ID {dev.get('device_id') or '—'}  ·  固件 {dev.get('fw', '—')}  ·  MTU {snap['mtu'] or '—'}"
             )
             bits = snap["status"].get("bits")
-            self.metrics.setText(
-                f"电压：{snap.get('battery_text', '未读取')}      主状态：{main_state_name(bits)}"
-            )
+            self.metrics.setText(f"电压：{snap.get('battery_text', '未读取')}    主状态：{main_state_name(bits)}")
+        self.dev_phase.style().unpolish(self.dev_phase)
+        self.dev_phase.style().polish(self.dev_phase)
+
         with QSignalBlocker(self.mode):
             self.mode.setChecked(bool(dev.get("play_enabled", 1)))
         free, slots = snap["free"]
         remote = snap["status"].get("remote_play")
-        mode = {0: "关", 1: "开"}.get(remote, "—")
+        mode_txt = {0: "关", 1: "开"}.get(remote, "—")
         version = dev.get("list_version")
         self.space.setText(
-            f"挂坠开关 {mode}    列表 {snap['status'].get('list_count', '—')} 条 · "
-            f"版本 {version if version is not None else '—'}    可用 {free / 32000:.1f} 秒 / {slots} 条"
+            f"挂坠开关 {mode_txt}  ·  列表 {snap['status'].get('list_count', '—')} 条（v{version if version is not None else '—'}）"
+            f"  ·  可用 {free / 32000:.1f} 秒 / {slots} 条"
         )
         self.playlist.update_rows([
             (r["msg_id"], f"{r['total_bytes']/32000:.2f} s",
@@ -662,12 +772,10 @@ class Window(QMainWindow):
             obj.setEnabled(ready)
         self.tests.set_ready(ready, self.current_key, dev.get("name") or (cur_item["name"] if cur_item else ""))
 
-        # 批量按钮：勾选且就绪 >= 1 台时可用
-        batch_ready = len(self.checked_ready_keys()) > 0
-        for obj in (self.b_battery, self.b_status, self.b_ping, self.b_rgb_on, self.b_rgb_off,
-                    self.b_hello, self.b_mode_on, self.b_mode_off, self.b_wav, self.b_clear):
-            obj.setEnabled(batch_ready)
-        self.b_record.setEnabled(batch_ready or (self.recording_now and len(self.record_targets) > 1))
+        batch_n = len(self.checked_ready_keys())
+        self.b_battery.setEnabled(batch_n > 0)
+        self.batch_menu_btn.setEnabled(batch_n > 0 or (self.recording_now and len(self.record_targets) > 1))
+        self.batch_menu_btn.setText(f"批量命令 ({batch_n}) ▾" if batch_n > 0 else "批量命令 ▾")
 
         for obj in (self.greet, self.wav, self.mode):
             obj.setEnabled(v2)
@@ -702,7 +810,7 @@ class Window(QMainWindow):
     def run_batch(self, action, *args):
         keys = self.checked_ready_keys()
         if not keys:
-            self.error("", "请先勾选至少一台已就绪的挂坠")
+            self.error("", "请先在左侧勾选至少一台已就绪的挂坠")
             return
         self.call(action, keys, *args)
 
@@ -712,14 +820,14 @@ class Window(QMainWindow):
             return
         keys = self.checked_ready_keys()
         if not keys:
-            self.error("", "请先勾选至少一台已就绪的挂坠")
+            self.error("", "请先在左侧勾选至少一台已就绪的挂坠")
             return
         self.call("record", keys)
 
     def batch_import_wav(self):
         keys = self.checked_ready_keys()
         if not keys:
-            self.error("", "请先勾选至少一台已就绪的挂坠")
+            self.error("", "请先在左侧勾选至少一台已就绪的挂坠")
             return
         path, _ = QFileDialog.getOpenFileName(self, "批量导入留言 · 0.3 至 30 秒", "", "WAV 音频 (*.wav)")
         if path:
@@ -728,7 +836,7 @@ class Window(QMainWindow):
     def batch_clear_playlist(self):
         keys = self.checked_ready_keys()
         if not keys:
-            self.error("", "请先勾选至少一台已就绪的挂坠")
+            self.error("", "请先在左侧勾选至少一台已就绪的挂坠")
             return
         if QMessageBox.question(
             self, "批量清空播放列表",
@@ -737,29 +845,12 @@ class Window(QMainWindow):
             self.call("batch_clear_playlist", keys)
 
     def show_battery_batch(self, rows):
-        dialog = BatteryBatchDialog(self, rows)
-        dialog.exec()
+        BatteryBatchDialog(self, rows).exec()
 
     def show_batch_result(self, title, results):
-        dialog = BatchResultDialog(self, title, results)
-        dialog.exec()
+        BatchResultDialog(self, title, results).exec()
 
-    # ---------------- 定时读取电压 ----------------
-
-    def toggle_battery_poll(self, checked):
-        self.battery_poll_s = self.auto_bat_sec.value() if checked else 0
-        self._push_settings()
-
-    def apply_battery_poll(self):
-        if self.auto_bat.isChecked():
-            self.battery_poll_s = self.auto_bat_sec.value()
-            self._push_settings()
-
-    def _push_settings(self):
-        self.call("settings", self.window_size, self.up_loss, self.down_loss,
-                  self.max_connections, self.max_audio, self.battery_poll_s)
-
-    # ---------------- 音频播放与日志过滤 ----------------
+    # ---------------- 日志、音频、配对与重置 ----------------
 
     def chosen_clip(self):
         return next((r for r in self.snap.get("clip", []) if r["clip_id"] == self.clips.selected_id()), None)
@@ -826,15 +917,16 @@ class Window(QMainWindow):
         else:
             self.record_clock.stop()
             self.record.setText("录音留言")
-            self.b_record.setText("批量录音")
+            self.b_record_act.setText("批量录音留言…")
         self.enable_actions()
 
     def record_tick(self):
         elapsed = f"{int(time.monotonic() - self.record_start):02d}s"
         if len(self.record_targets) > 1:
-            self.b_record.setText(f"结束批量录音 {elapsed}")
+            self.b_record_act.setText(f"结束批量录音（{elapsed}）")
+            self.record.setText(f"结束批量录音 {elapsed}")
         else:
-            self.record.setText(f"结束录音  {elapsed}")
+            self.record.setText(f"结束录音 {elapsed}")
 
     def remove_pair(self):
         item = self.summary_map.get(self.current_key)
@@ -844,6 +936,15 @@ class Window(QMainWindow):
             self, "删除配对", f"删除 Windows 与 {item['name']}（{item['address']}）的配对？"
         ) == QMessageBox.StandardButton.Yes:
             self.call("unpair", self.current_key)
+
+    def reset_host(self):
+        if QMessageBox.question(
+            self, "重置上位机",
+            "将断开所有挂坠连接、尝试删除 Windows 旧配对并清空本地全部历史数据（录音、留言、设备记录）。\n确定继续？",
+        ) == QMessageBox.StandardButton.Yes:
+            self.checked_keys.clear()
+            self.current_key = ""
+            self.call("reset_host")
 
     def for_message(self, action):
         if self.out_tabs.currentIndex() not in (0, 1):
@@ -869,7 +970,7 @@ class Window(QMainWindow):
 
     def settings(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("传输窗口、丢包与并发设置")
+        dialog.setWindowTitle("设置 · 传输与多设备并发")
         layout = QFormLayout(dialog)
         specs = (
             ("窗口包数", 1, 8, self.window_size, None),
@@ -877,7 +978,7 @@ class Window(QMainWindow):
             ("下行每 N 包丢 1 包", 0, 65535, self.down_loss, "关闭"),
             ("最大同时连接挂坠数", 1, 20, self.max_connections, None),
             ("最多同时传音频台数", 1, 10, self.max_audio, None),
-            ("空闲定时读电压间隔（秒）", 0, 3600, self.battery_poll_s, "关闭"),
+            ("空闲定时读电压间隔（秒，≥30）", 0, 3600, self.battery_poll_s, "关闭"),
         )
         fields = []
         for label, low, high, value, special in specs:
@@ -892,11 +993,8 @@ class Window(QMainWindow):
             (self.window_size, self.up_loss, self.down_loss,
              self.max_connections, self.max_audio, poll) = [f.value() for f in fields]
             self.battery_poll_s = 0 if poll <= 0 else max(30, poll)
-            with QSignalBlocker(self.auto_bat), QSignalBlocker(self.auto_bat_sec):
-                self.auto_bat.setChecked(self.battery_poll_s >= 30)
-                if self.battery_poll_s >= 30:
-                    self.auto_bat_sec.setValue(self.battery_poll_s)
-            self._push_settings()
+            self.call("settings", self.window_size, self.up_loss, self.down_loss,
+                      self.max_connections, self.max_audio, self.battery_poll_s)
 
     def manual_command(self):
         dialog = QDialog(self)

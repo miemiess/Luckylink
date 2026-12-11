@@ -254,3 +254,14 @@ class Store:
     def clip_state(self, key, ident, state, offset):
         self.execute("UPDATE clip SET state=?, next_offset=? WHERE device_id=? AND clip_id=?",
                      state, offset, key, ident)
+
+    def clear_all(self):
+        """清空本地数据库与音频目录，用于重置上位机。"""
+        import shutil
+        with self.db:
+            for table in ("playlist", "message", "app_hello", "clip", "hello", "device"):
+                self.db.execute(f"DELETE FROM {table}")
+        for sub in ("received", "outbox"):
+            folder = self.root / sub
+            if folder.exists():
+                shutil.rmtree(folder, ignore_errors=True)

@@ -250,6 +250,19 @@ class Worker(QObject):
                 await BleakClient(conn.address).unpair()
             conn.log("已删除 Windows 配对，可在挂坠配对窗口内重新连接")
             return
+        elif action == "reset_host":
+            await self.stop_all_connections()
+            addresses = [c.address for c in self.conns.values() if c.address]
+            async with self.ble_lock:
+                for addr in addresses:
+                    with suppress(Exception):
+                        await BleakClient(addr).unpair()
+            self.conns.clear()
+            self.current_key = None
+            self.db.clear_all()
+            self.log("上位机已重置：已断开所有连接、尝试删除旧配对并清空本地数据")
+            self.changed()
+            return
         elif action == "settings":
             self.window, self.loss["up"], self.loss["down"] = args[:3]
             if len(args) >= 6:
