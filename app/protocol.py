@@ -36,6 +36,8 @@ class Op(IntEnum):
     TEST_RUN = 0x52   # obj=测试项，arg0..2=参数；测完发 TEST_REPORT
     TEST_STOP = 0x53  # 中止当前测试项
     READ_BATTERY = 0x54  # 诊断：按需读取电池电压，COMMAND_RESULT.arg1 返回 mV（或 IO_ERROR 时返回超范围读数/0）
+    SHOW_LIGHT = 0x55    # 展示版：arg0=灯效(0..5, 0xFF查询), arg1=0xRRGGBB, arg2=周期ms(0默认或200..60000)
+    SHOW_MODE = 0x56     # 展示版：arg0=1循环/0普通/0xFF查询
     OTA_BEGIN = 0x60
     OTA_COMMIT = 0x61
     OTA_ABORT = 0x62
@@ -46,6 +48,32 @@ RGB_DEFAULT_MS = 3000
 RGB_PERIOD_MS = (500, 60000)
 BATTERY_MV_RANGE = (2500, 4500)
 MAIN_STATES = ("启动", "空闲", "录音中", "收尾中", "录音待传", "上传中", "故障")
+
+SHOW_QUERY = 0xFF
+SHOW_PERIOD_MS = (200, 60000)
+SHOW_LIGHT_MODES = (
+    "恢复默认（AUTO）",
+    "全灭（OFF）",
+    "常亮（SOLID）",
+    "呼吸（BREATHE）",
+    "闪烁（BLINK）",
+    "彩虹（RAINBOW）",
+)
+SHOW_RECORD_STOP, SHOW_RECORD_START, SHOW_RECORD_LIMIT = 0, 1, 2
+
+
+def is_showcase_fw(fw) -> bool:
+    return isinstance(fw, str) and fw.endswith("-show")
+
+
+def decode_show_light(arg1: int) -> tuple[int, int]:
+    return (arg1 >> 24) & 0xFF, arg1 & 0xFFFFFF
+
+
+def decode_show_record(ev) -> tuple[int, int, int]:
+    if ev.kind != Kind.SHOW_RECORD:
+        raise ValueError("不是 SHOW_RECORD 事件")
+    return ev.obj, ev.a, ev.b
 
 
 def main_state_name(bits):
@@ -76,6 +104,7 @@ class Kind(IntEnum):
     OTA_PROGRESS = 0x91
     TEST_REPORT = 0x92  # obj bits0..7 测试项、bits8..15 字段号、bit31 最后一帧；a/b 为测量值
     TEST_INPUT = 0x93   # 测试模式下按键：obj 按下位图，a 变化位，b 原始跳变次数
+    SHOW_RECORD = 0x94  # 展示版电脑代录：obj 序号，a=1 START / 0 STOP / 2 LIMIT，b=挂坠计时 ms
 
 
 STATUS = ("成功（OK）", "协议版本不匹配（BAD_VERSION）", "长度无效（BAD_LENGTH）",

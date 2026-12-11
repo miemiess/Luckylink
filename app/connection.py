@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 
 from . import ble
-from .protocol import main_state_name, status_name
+from .protocol import is_showcase_fw, main_state_name, status_name
 from .session import Session
 from .storage import RECEIVING, SENDING
 
@@ -228,6 +228,7 @@ class DeviceConnection:
                         self.log, self.raw, lambda: self.worker.changed(self.key),
                         lambda: self.set_phase("就绪"), audio_gate=self.worker.audio_gate,
                         on_factory_reset=handle_factory_reset,
+                        on_error=lambda text: self.worker.problem.emit(self.key, f"{self.tag} {text}"),
                     )
                     s.window, s.loss = self.worker.window, self.worker.loss.copy()
                     s.info = dict(info, name=self.name, address=self.address)
@@ -294,7 +295,7 @@ class DeviceConnection:
             return "—"
         if s.transfer_wait:
             return s.transfer_wait
-        if s.audio_q is not None and self.device_id:
+        if (s.audio_q is not None or s._proxy_clip_id is not None) and self.device_id:
             rows = self.worker.db.rows(
                 "SELECT next_offset, total_bytes FROM clip WHERE device_id=? AND state=? ORDER BY clip_id DESC LIMIT 1",
                 self.device_id, RECEIVING,
@@ -363,6 +364,9 @@ class DeviceConnection:
             ready=self.ready,
             handshake=bool(s and s.handshake_done),
             free=self.worker.db.available(key) if key and dev else (0, 0),
+            is_showcase=is_showcase_fw(dev.get("fw")),
+            show_light=dict(s.show_light) if s else {"mode": 0, "color": 0, "period": 0},
+            show_loop=bool(s.show_loop) if s else False,
         )
         for table, sort in (("hello", "received_at"), ("clip", "clip_id"),
                             ("message", "msg_id"), ("app_hello", "app_hello_id"),

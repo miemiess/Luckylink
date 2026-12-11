@@ -66,12 +66,18 @@ class Store:
             if "list_version" not in device_columns:
                 self.db.execute("ALTER TABLE device ADD COLUMN list_version INTEGER")
             for col, col_type in (("last_battery_mv", "INTEGER"), ("last_battery_at", "REAL"),
-                                  ("last_battery_state", "TEXT"), ("last_battery_status", "INTEGER")):
+                                  ("last_battery_state", "TEXT"), ("last_battery_status", "INTEGER"),
+                                  ("next_proxy_clip_id", "INTEGER DEFAULT 1000001")):
                 if col not in device_columns:
                     self.db.execute(f"ALTER TABLE device ADD COLUMN {col} {col_type}")
             message_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(message)")}
             if "replaces_id" not in message_columns:
                 self.db.execute("ALTER TABLE message ADD COLUMN replaces_id INTEGER")
+            if "is_default" not in message_columns:
+                self.db.execute("ALTER TABLE message ADD COLUMN is_default INTEGER DEFAULT 0")
+            clip_columns = {row["name"] for row in self.db.execute("PRAGMA table_info(clip)")}
+            if "is_proxy" not in clip_columns:
+                self.db.execute("ALTER TABLE clip ADD COLUMN is_proxy INTEGER DEFAULT 0")
             self.db.execute("UPDATE message SET state=? WHERE state='已传到挂坠'", (SENT,))
             self.db.execute("UPDATE message SET state=? WHERE state='挂坠已删除'", (ABSENT,))
 
@@ -163,23 +169,50 @@ class Store:
         dev = self.device(key)
         return max(0, dev["capacity"] - used["size"]), max(0, dev["slots"] - used["n"])
 
-    def enqueue(self, key, pcm, minimum_id=1):
+    def reserve_proxy_clip_id(self, key):
+        """为展示版电脑代录分配独立编号空间（>= 1000001），不与真实 clip_id 冲突。"""
+        with self.db:
+            result = self.db.execute("""UPDATE device
+                SET next_proxy_clip_id=max(coalesce(next_proxy_clip_id,1000001),1000001)+1
+                WHERE device_id=? RETURNING next_proxy_clip_id-1""", (key,)).fetchone()
+            if result is None:
+                raise ValueError("设备编号不存在")
+            return result[0]
+
+    def enqueue(self, key, pcm, minimum_id=1, is_default=False, allow_evict=False):
         if not MIN_PCM <= len(pcm) <= MAX_PCM or len(pcm) % 2:
             raise ValueError("留言须为 0.3 至 30 秒 PCM16")
         free, slots = self.available(key)
-        if len(pcm) > free or slots == 0:
+        if not allow_evict and (len(pcm) > free or slots == 0):
             raise ValueError("收件箱可用容量不足，请先删除留言（NO_SPACE）")
         ident = self.reserve(key, "next_msg_id", minimum_id)
         path = self.root / "outbox" / key / f"msg_{ident}.pcm"
         atomic_write(path, pcm)
         try:
             self.execute("""INSERT INTO message(device_id,msg_id,total_bytes,crc32,
-                pcm_path,acked_offset,state,last_synced_at) VALUES(?,?,?,?,?,?,?,?)""", key, ident,
-                         len(pcm), crc32(pcm), str(path), 0, QUEUED, None)
+                pcm_path,acked_offset,state,last_synced_at,is_default) VALUES(?,?,?,?,?,?,?,?,?)""",
+                key, ident, len(pcm), crc32(pcm), str(path), 0, QUEUED, None, int(bool(is_default)))
         except BaseException:
             path.unlink(missing_ok=True)
             raise
         return ident
+
+    def earliest_non_default_in_playlist(self, key):
+        """返回挂坠播放列表中最早的一条非默认留言 msg_id，没有则返回 None。"""
+        rows = self.rows("""SELECT p.msg_id FROM playlist p
+            LEFT JOIN message m ON m.device_id=p.device_id AND m.msg_id=p.msg_id
+            WHERE p.device_id=? AND p.remote_state<>0 AND coalesce(m.is_default,0)=0
+            ORDER BY p.msg_id ASC LIMIT 1""", key)
+        return rows[0]["msg_id"] if rows else None
+
+    def create_proxy_clip(self, key, ident, size, crc, wav_path):
+        self.execute("""INSERT OR REPLACE INTO clip(
+            device_id,clip_id,total_bytes,crc32,part_path,wav_path,next_offset,state,is_proxy)
+            VALUES(?,?,?,?,?,?,?,?,1)""",
+            key, ident, size, crc, "", str(wav_path), 0, RECEIVING)
+
+    def delete_clip(self, key, ident):
+        self.execute("DELETE FROM clip WHERE device_id=? AND clip_id=?", key, ident)
 
     def renumber_message(self, key, row):
         """只修复 BEGIN 拒绝且从未确认数据的编号，每条留言最多自动修复一次。"""
@@ -247,8 +280,10 @@ class Store:
             offset -= offset % 2
         with part.open("a+b") as stream:
             stream.truncate(offset)
-        self.execute("INSERT OR REPLACE INTO clip VALUES(?,?,?,?,?,?,?,?)",
-                     key, ident, size, crc, str(part), str(wav), offset, RECEIVING)
+        self.execute("""INSERT OR REPLACE INTO clip(
+            device_id,clip_id,total_bytes,crc32,part_path,wav_path,next_offset,state,is_proxy)
+            VALUES(?,?,?,?,?,?,?,?,0)""",
+            key, ident, size, crc, str(part), str(wav), offset, RECEIVING)
         return part, wav, offset
 
     def clip_state(self, key, ident, state, offset):

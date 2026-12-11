@@ -15,7 +15,10 @@ from . import production_test as pt
 from .audio import Recorder, import_wav
 from .connection import AudioGate, DeviceConnection, describe, format_battery
 from .link import Rejected
-from .protocol import RGB_DEFAULT_MS, RGB_PERIOD_MS, Op, main_state_name, status_name
+from .protocol import (
+    RGB_DEFAULT_MS, RGB_PERIOD_MS, SHOW_PERIOD_MS, Op, decode_show_light,
+    is_showcase_fw, main_state_name, status_name,
+)
 from .storage import CANCELLED, DELETED, FAILED, QUEUED, SENDING, Store
 
 
@@ -322,6 +325,32 @@ class Worker(QObject):
         elif action == "send_pcm":
             conn = self.require_v2(args[0])
             self.queue_pcm(conn, args[1])
+        elif action == "show_light":
+            key, mode, color, period = args
+            conn = self.require_ready(key)
+            reply = await conn.session.cmd(Op.SHOW_LIGHT, 0, int(mode), int(color), int(period))
+            m, c = decode_show_light(reply.b)
+            conn.session.show_light = {"mode": m, "color": c, "period": int(period)}
+            conn.log(f"展示灯效已设置 · 模式 {m}，颜色 #{c:06X}，周期 {period or '默认'} ms")
+        elif action == "show_mode":
+            key, loop_on = args
+            conn = self.require_ready(key)
+            val = int(bool(loop_on))
+            reply = await conn.session.cmd(Op.SHOW_MODE, 0, val)
+            conn.session.show_loop = bool(reply.b)
+            if conn.session.show_loop:
+                self.db.execute("UPDATE device SET play_enabled=1 WHERE device_id=?", conn.device_id)
+                await conn.session.cmd(Op.SET_PLAY_MODE, a=1)
+            conn.log(f"循环播放模式：{'开启' if conn.session.show_loop else '关闭'}")
+        elif action == "write_default_audio":
+            key, paths = args
+            conn = self.require_v2(key)
+            queued = 0
+            for path in paths:
+                pcm = await asyncio.to_thread(import_wav, Path(path))
+                self.queue_pcm(conn, pcm, is_default=True)
+                queued += 1
+            conn.log(f"已排队写入 {queued} 条默认音频")
         elif action == "finish_at_limit":
             if self.recorder is not None and self.recorder is args[0]:
                 self.log("已达到 30 秒，自动结束录音")
@@ -723,9 +752,17 @@ class Worker(QObject):
 
     # ---------------- 留言与录音 ----------------
 
-    def queue_pcm(self, conn: DeviceConnection, pcm: bytes):
-        ident = self.db.enqueue(conn.device_id, pcm, minimum_id=int(time.time()))
-        conn.log(f"留言 #{ident} 已排队 · {len(pcm) / 32000:.2f} 秒")
+    def queue_pcm(self, conn: DeviceConnection, pcm: bytes, is_default: bool = False):
+        dev = self.db.device(conn.device_id) if conn.device_id else {}
+        allow_evict = is_showcase_fw(dev.get("fw")) and (
+            self.db.earliest_non_default_in_playlist(conn.device_id) is not None
+        )
+        ident = self.db.enqueue(
+            conn.device_id, pcm, minimum_id=int(time.time()),
+            is_default=is_default, allow_evict=allow_evict,
+        )
+        tag = "默认音频" if is_default else "留言"
+        conn.log(f"{tag} #{ident} 已排队 · {len(pcm) / 32000:.2f} 秒")
         self.changed(conn.key)
         if conn.session:
             conn.session.wake.set()

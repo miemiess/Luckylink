@@ -8,7 +8,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
     QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem,
@@ -19,7 +19,7 @@ from .exhibition import ExhibitionWindow
 from .function_tests import FunctionTests
 from .production_window import ProductionTest
 from .qr_window import DeviceQr
-from .protocol import Op, main_state_name
+from .protocol import SHOW_LIGHT_MODES, Op, main_state_name
 from .storage import COMPLETE, FAILED, QUEUED
 
 
@@ -449,6 +449,58 @@ class Window(QMainWindow):
         all_lay.addWidget(self.overview_table, 1)
         self.tabs.addTab(tab_all, "多设备总览")
 
+        # Tab 4: 展示版本功能区（仅 fw 以 "-show" 结尾时显示，普通固件完全隐藏）
+        tab_show = QWidget()
+        show_lay = QVBoxLayout(tab_show)
+        show_lay.setContentsMargins(12, 12, 12, 12)
+        show_lay.setSpacing(10)
+
+        light_card, light_col = card((12, 10, 12, 10), 8)
+        lt_title = QLabel("灯效控制（SHOW_LIGHT 0x55）")
+        lt_title.setObjectName("sectionTitle")
+        light_col.addWidget(lt_title)
+        lt_row = hbox(light_col, 10)
+        lt_row.addWidget(QLabel("效果"))
+        self.show_light_mode = QComboBox()
+        for idx, name in enumerate(SHOW_LIGHT_MODES):
+            self.show_light_mode.addItem(f"{idx} · {name}", idx)
+        self.show_light_mode.currentIndexChanged.connect(self._send_show_light)
+        lt_row.addWidget(self.show_light_mode)
+
+        lt_row.addWidget(QLabel("颜色"))
+        self.show_color = 0xFF8800
+        self.show_color_btn = QPushButton("#FF8800")
+        self.show_color_btn.setMinimumWidth(100)
+        self.show_color_btn.clicked.connect(self._pick_show_color)
+        lt_row.addWidget(self.show_color_btn)
+
+        lt_row.addWidget(QLabel("周期"))
+        self.show_period = QSpinBox()
+        self.show_period.setRange(0, 60000)
+        self.show_period.setSingleStep(200)
+        self.show_period.setSpecialValueText("默认 (0)")
+        self.show_period.setSuffix(" ms")
+        self.show_period.valueChanged.connect(self._send_show_light)
+        lt_row.addWidget(self.show_period)
+        lt_row.addStretch()
+        show_lay.addWidget(light_card)
+
+        mode_card, mode_col = card((12, 10, 12, 10), 8)
+        md_title = QLabel("循环播放与默认音频（SHOW_MODE 0x56）")
+        md_title.setObjectName("sectionTitle")
+        mode_col.addWidget(md_title)
+        md_row = hbox(mode_col, 12)
+        self.show_loop_chk = QCheckBox("开启循环播放（播完不删，新留言优先播放，并自动开启短按播放）")
+        self.show_loop_chk.toggled.connect(self._send_show_mode)
+        md_row.addWidget(self.show_loop_chk, 1)
+        self.write_default_btn = button("写入默认音频…", self.write_default_audio, md_row, primary=True)
+        show_lay.addWidget(mode_card)
+        show_lay.addStretch(1)
+
+        self.showcase_tab_idx = self.tabs.addTab(tab_show, "展示")
+        self.tabs.setTabVisible(self.showcase_tab_idx, False)
+        self._refresh_show_color_btn()
+
         # 底部精简日志卡片
         log_card, log_lay = card((10, 8, 10, 8), 6)
         right_split.addWidget(log_card)
@@ -753,10 +805,12 @@ class Window(QMainWindow):
             f"挂坠开关 {mode_txt}  ·  列表 {snap['status'].get('list_count', '—')} 条（v{version if version is not None else '—'}）"
             f"  ·  可用 {free / 32000:.1f} 秒 / {slots} 条"
         )
+        default_ids = {r["msg_id"] for r in snap.get("message", []) if r.get("is_default")}
         self.playlist.update_rows([
             (r["msg_id"], f"{r['total_bytes']/32000:.2f} s",
-             "接收中" if r["remote_state"] == 0 else
-             "正在播放" if r["remote_state"] == 2 else f"排队中（第{r['position'] + 1}位）")
+             ("接收中" if r["remote_state"] == 0 else
+              "正在播放" if r["remote_state"] == 2 else f"排队中（第{r['position'] + 1}位）")
+             + (" · 默认" if r["msg_id"] in default_ids else ""))
             for r in snap.get("playlist", [])
         ])
         self.hellos.update_rows([
@@ -780,9 +834,27 @@ class Window(QMainWindow):
                 state = r["state"]
                 if not snap.get("handshake") and state in ("传输中", "正在接收"):
                     state = "等待续传"
+                if table is self.messages and r.get("is_default"):
+                    state = f"{state} · 默认"
                 values.append((r[ident], f"{r['total_bytes']/32000:.2f} s",
                                f"{100*r[offset]//max(1,r['total_bytes'])}%", state))
             table.update_rows(values)
+
+        # 展示版本（fw 以 "-show" 结尾）才显示「展示」Tab，普通固件完全隐藏
+        is_show = bool(snap.get("is_showcase"))
+        self.tabs.setTabVisible(self.showcase_tab_idx, is_show)
+        if not is_show and self.tabs.currentIndex() == self.showcase_tab_idx:
+            self.tabs.setCurrentIndex(0)
+        if is_show:
+            sl = snap.get("show_light") or {}
+            with QSignalBlocker(self.show_light_mode), QSignalBlocker(self.show_period), QSignalBlocker(self.show_loop_chk):
+                idx = self.show_light_mode.findData(sl.get("mode", 0))
+                if idx >= 0:
+                    self.show_light_mode.setCurrentIndex(idx)
+                self.show_color = sl.get("color", 0) & 0xFFFFFF
+                self._refresh_show_color_btn()
+                self.show_period.setValue(sl.get("period", 0))
+                self.show_loop_chk.setChecked(bool(snap.get("show_loop")))
         self.enable_actions()
 
     def enable_actions(self):
@@ -806,6 +878,12 @@ class Window(QMainWindow):
 
         for obj in (self.greet, self.wav, self.mode):
             obj.setEnabled(v2)
+        show_ready = bool(s.get("is_showcase") and ready)
+        self.show_light_mode.setEnabled(show_ready)
+        self.show_color_btn.setEnabled(show_ready and self.show_light_mode.currentData() != 5)
+        self.show_period.setEnabled(show_ready)
+        self.show_loop_chk.setEnabled(show_ready)
+        self.write_default_btn.setEnabled(bool(s.get("is_showcase") and v2))
         self.record.setEnabled(v2 or self.recording_now)
         self.refresh.setEnabled(v2 and ready)
         self.clear_list.setEnabled(v2 and ready)
@@ -933,6 +1011,47 @@ class Window(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, "导入留言 · 0.3 至 30 秒", "", "WAV 音频 (*.wav)")
         if path:
             self.call("import", self.current_key, path)
+
+    # ---------------- 展示版本控制 ----------------
+
+    def _refresh_show_color_btn(self):
+        r, g, b = (self.show_color >> 16) & 0xFF, (self.show_color >> 8) & 0xFF, self.show_color & 0xFF
+        fg = "#ffffff" if (0.299 * r + 0.587 * g + 0.114 * b) < 140 else "#1a2c38"
+        self.show_color_btn.setText(f"#{self.show_color:06X}")
+        self.show_color_btn.setStyleSheet(
+            f"background: #{self.show_color:06X}; color: {fg}; border: 1px solid #9aaab5; "
+            "border-radius: 5px; font-weight: 600;"
+        )
+
+    def _pick_show_color(self):
+        color = QColorDialog.getColor(QColor(f"#{self.show_color:06X}"), self, "选择展示灯效颜色")
+        if color.isValid():
+            self.show_color = (color.red() << 16) | (color.green() << 8) | color.blue()
+            self._refresh_show_color_btn()
+            self._send_show_light()
+
+    def _send_show_light(self):
+        if not (self.snap.get("is_showcase") and self.snap.get("ready")):
+            return
+        mode = self.show_light_mode.currentData()
+        self.show_color_btn.setEnabled(mode != 5)
+        self.call("show_light", self.current_key, mode, self.show_color, self.show_period.value())
+
+    def _send_show_mode(self, checked):
+        if not (self.snap.get("is_showcase") and self.snap.get("ready")):
+            return
+        self.call("show_mode", self.current_key, bool(checked))
+
+    def write_default_audio(self):
+        base = Path.cwd() / "send"
+        if not base.is_dir():
+            alt = Path.cwd().parent / "DNES3_Demo" / "send"
+            base = alt if alt.is_dir() else Path.cwd()
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "选择默认音频 WAV（可多选，0.3 至 30 秒）", str(base), "WAV 音频 (*.wav)"
+        )
+        if paths:
+            self.call("write_default_audio", self.current_key, paths)
 
     def set_recording(self, active, targets):
         self.recording_now = active
