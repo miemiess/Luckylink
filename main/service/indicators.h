@@ -38,6 +38,18 @@ void indicators_set_pairing(bool on);
 /* 睡前调用：此后 RGB 一直全灭（优先于全部灯效，含彩虹和测试灯），不可撤销，直到重启 */
 void indicators_all_off(void);
 
+/* 展示版本：上位机指定的 RGB 灯效，盖过全部业务灯效（录音灯不受影响），
+ * 低于 RGB 测试彩虹和生产测试。取值与 ll_show_light_t 相同；period_ms 为 0 用默认周期 */
+typedef enum {
+    INDICATORS_SHOW_NONE = 0,
+    INDICATORS_SHOW_OFF,
+    INDICATORS_SHOW_SOLID,
+    INDICATORS_SHOW_BREATHE,
+    INDICATORS_SHOW_BLINK,
+    INDICATORS_SHOW_RAINBOW,
+} indicators_show_t;
+void indicators_set_show(indicators_show_t effect, uint32_t rgb, uint32_t period_ms);
+
 /* 问候被 APP 确认、录音交付给 APP 时调用：绿色亮 0.3 秒 */
 void indicators_notify_success(void);
 void indicators_notify_fault(void);

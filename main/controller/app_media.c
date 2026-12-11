@@ -54,10 +54,16 @@ static void start_playback(const inbox_msg_t *message)
                     (unsigned long)(g_app.play_duration_ms % 1000 / 100));
 }
 
-/* 完整播完：从列表删除（连同音频），列表变化会推送给 APP */
+/* 完整播完：从列表删除（连同音频），列表变化会推送给 APP。
+ * 展示版本循环播放模式：播完保留，推送列表让这条从“正在播放”回到“排队中” */
 static void complete_playback(uint32_t id, uint32_t played_ms)
 {
     app_send_event(LL_EVT_PLAYBACK_FINISHED, LL_OK, id, played_ms, LL_PLAY_END_COMPLETE);
+    if (app_show_loop()) {
+        app_send_playlist();
+        app_set_message("Message #%lu played, kept (loop)", (unsigned long)id);
+        return;
+    }
     inbox_store_delete(id, NULL);
     app_set_message("Message #%lu played, removed", (unsigned long)id);
 }
@@ -129,10 +135,11 @@ static bool finish_interrupted(ll_play_end_t reason)
     return true;
 }
 
-/* 短按（开发规范 5.4）：播放中则停止（留言保留）；否则播放列表第 1 条 */
+/* 短按（开发规范 5.4）：播放中则停止（留言保留）；否则播放列表第 1 条。
+ * 展示版本循环播放模式：轮流播放（新收到的优先），播放中短按切到下一条 */
 void app_voice_short(void)
 {
-    if (finish_interrupted(LL_PLAY_END_STOPPED)) {
+    if (finish_interrupted(LL_PLAY_END_STOPPED) && !app_show_loop()) {
         app_set_message("Playback stopped, message kept");
         return;
     }
@@ -155,7 +162,7 @@ void app_voice_short(void)
         return;
     }
     inbox_msg_t message;
-    if (inbox_store_head(&message)) {
+    if (app_show_loop() ? app_show_pick(&message) : inbox_store_head(&message)) {
         start_playback(&message);
     } else {
         player_ding();      /* 列表为空：只响“叮”一声，不亮灯 */
@@ -163,11 +170,13 @@ void app_voice_short(void)
     }
 }
 
-/* 长按：开始录音 */
+/* 长按：开始录音。展会无麦克风版（APP_SHOW_NO_MIC）：不采集，改由上位机用电脑麦克风代录（app_show.c） */
 void app_voice_long(void)
 {
     finish_interrupted(LL_PLAY_END_RECORDING);
-
+#if APP_SHOW_NO_MIC
+    app_show_record_start();
+#else
     ll_status_t status = LL_OK;
     uint32_t clip_id = 0;
     if (!g_app.audio_ok) {
@@ -196,10 +205,12 @@ void app_voice_long(void)
     g_app.record_clip = clip_id;
     g_app.record_started = false;
     g_app.state = LL_STATE_RECORDING;
+#endif
 }
 
 void app_voice_release(int64_t time_us)
 {
+    app_show_record_release(time_us);   /* 展示版本代录 */
     if (g_app.state != LL_STATE_RECORDING) return;
     /* 立即停止接受新样本并熄灭录音灯；写尾部和索引由录音任务完成 */
     recorder_stop(time_us);

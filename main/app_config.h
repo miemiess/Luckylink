@@ -6,7 +6,15 @@
  */
 #pragma once
 
-#define APP_FW_VERSION                  "0.2.1"
+/* 展示版本（showcase 分支）：版本号带 -show。见 Docs/展示版本.md
+ * 版本标记写进 INFO 特征：
+ *   "variant"：APP_FW_VARIANT（普通固件没有这个字段，上位机按 "std" 处理）；
+ *   "mic"：挂坠是否用自己的麦克风录音（普通固件没有这个字段，按 true 处理）。
+ * APP_SHOW_NO_MIC = 1：展会无麦克风版。长按按键2不采集，只发 SHOW_RECORD 事件，由上位机用电脑麦克风代录；
+ * APP_SHOW_NO_MIC = 0：展示版但麦克风正常。录音、上传与普通固件相同，灯效和循环播放照常可用。 */
+#define APP_FW_VERSION                  "0.2.1-show"
+#define APP_FW_VARIANT                  "show"
+#define APP_SHOW_NO_MIC                 1
 
 /* ---------------- FreeRTOS 任务表 ----------------
  * 优先级数值越大越优先（NimBLE host 任务由 sdkconfig 配置）。规则：

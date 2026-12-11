@@ -57,6 +57,10 @@ typedef enum {
     LL_OP_TEST_STOP     = 0x53,     /* 中止当前测试项，灯灭、声停 */
     LL_OP_READ_BATTERY  = 0x54,     /* 即时读一次电池电压：COMMAND_RESULT.arg1 = 校准后 mV。
                                      * 只读，不更新电量状态，不动灯 */
+    /* 展示版本（showcase 分支，Docs/展示版本.md） */
+    LL_OP_SHOW_LIGHT    = 0x55,     /* arg0=ll_show_light_t（0xFF 只查询），arg1=0xRRGGBB，arg2=周期 ms（0 默认）；
+                                     * RESULT.arg1 = 当前灯效 << 24 | 颜色。存 NVS */
+    LL_OP_SHOW_MODE     = 0x56,     /* arg0=1 循环播放 / 0 普通（0xFF 只查询）；RESULT.arg1 = 当前模式。存 NVS */
     /* BLE OTA 固件升级管控（数据通道复用官方 0x8018 服务） */
     LL_OP_OTA_BEGIN     = 0x60,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=flags */
     LL_OP_OTA_COMMIT    = 0x61,     /* obj=ota_id, arg0=total_bytes, arg1=crc32, arg2=reboot_ms */
@@ -90,6 +94,7 @@ typedef enum {
     LL_EVT_TEST_REPORT       = 0x92,    /* 测试结果：obj=ll_test_report_obj()，arg0/arg1=该字段的两个值 */
     LL_EVT_TEST_INPUT        = 0x93,    /* 测试模式下按键变化：obj=按下位图 ll_test_key_bit，arg0=变化位，
                                          * arg1=两次上报之间的原始电平跳变次数（抖动参考） */
+    LL_EVT_SHOW_RECORD       = 0x94,    /* 展示版本代录：obj=序号，arg0=ll_show_rec_phase_t，arg1=结束时的时长 ms */
 } ll_event_type_t;
 
 /* 扫描响应里的厂商数据（APP 不连接就能判断挂坠是否已绑定）：
@@ -131,6 +136,24 @@ typedef enum {
     LL_STATE_FAULT = 6,
     LL_STATE_OTA = 7,           /* 正在进行 BLE OTA 升级 */
 } ll_main_state_t;
+
+/* 展示版本：SHOW_LIGHT.arg0 */
+typedef enum {
+    LL_SHOW_LIGHT_AUTO = 0,         /* 恢复业务灯效 */
+    LL_SHOW_LIGHT_OFF = 1,          /* RGB 全灭 */
+    LL_SHOW_LIGHT_SOLID = 2,        /* 常亮 */
+    LL_SHOW_LIGHT_BREATHE = 3,      /* 呼吸，默认周期 2000 ms */
+    LL_SHOW_LIGHT_BLINK = 4,        /* 闪烁（亮灭各半），默认周期 1000 ms */
+    LL_SHOW_LIGHT_RAINBOW = 5,      /* 彩虹循环（忽略颜色），默认一圈 3000 ms */
+} ll_show_light_t;
+#define LL_SHOW_LIGHT_MAX   LL_SHOW_LIGHT_RAINBOW
+
+/* 展示版本：SHOW_RECORD.arg0 */
+typedef enum {
+    LL_SHOW_REC_STOP = 0,           /* 按键2松开，arg1 = 时长 ms */
+    LL_SHOW_REC_START = 1,          /* 按键2长按：上位机开始用电脑麦克风录音 */
+    LL_SHOW_REC_LIMIT = 2,          /* 满 30 秒自动结束，arg1 = 30000 */
+} ll_show_rec_phase_t;
 
 /* 录音停止原因（RECORD_STOPPED.arg1） */
 typedef enum {

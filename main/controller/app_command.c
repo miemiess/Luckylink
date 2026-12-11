@@ -118,6 +118,7 @@ static ll_status_t cmd_msg_commit(const ll_control_t *c, follow_t *follow)
     if (status == LL_OK) {
         *follow = (follow_t){.type = FOLLOW_MSG_STORED, .arg0 = c->arg0, .arg1 = c->arg1};
         app_set_message("Message #%lu stored", (unsigned long)c->object_id);
+        app_show_msg_committed(c->object_id);   /* 循环播放模式：新留言下一次短按优先 */
     }
     return status;
 }
@@ -240,6 +241,10 @@ static ll_status_t dispatch(const ll_control_t *c, follow_t *follow, uint32_t *r
         return app_test_cmd_stop();
     case LL_OP_READ_BATTERY:
         return cmd_read_battery(result_arg1);
+    case LL_OP_SHOW_LIGHT:
+        return app_show_cmd_light(c, result_arg1);
+    case LL_OP_SHOW_MODE:
+        return app_show_cmd_mode(c, result_arg1);
 
     case LL_OP_OTA_BEGIN: {
         const ll_status_t st = app_ota_cmd_begin(c);

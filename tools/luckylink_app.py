@@ -69,6 +69,8 @@ OP_MSG_MOVE = 0x46
 OP_RGB_TEST = 0x50
 OP_TEST_MODE = 0x51
 OP_READ_BATTERY = 0x54
+OP_SHOW_LIGHT = 0x55       # 展示版本：灯效
+OP_SHOW_MODE = 0x56        # 展示版本：循环播放模式
 OP_OTA_BEGIN = 0x60
 OP_OTA_COMMIT = 0x61
 OP_OTA_ABORT = 0x62
@@ -92,6 +94,8 @@ EVT_APP_HELLO_RESULT = 0x8E
 EVT_ERROR = 0x8F
 EVT_FACTORY_RESET = 0x90
 EVT_OTA_PROGRESS = 0x91
+EVT_SHOW_RECORD = 0x94     # 展示版本：电脑代录开始/结束
+SHOW_LIGHTS = {"auto": 0, "off": 1, "solid": 2, "breathe": 3, "blink": 4, "rainbow": 5}
 
 # 扫描响应厂商数据：公司 ID 0xFFFF、格式版本 1、标志（bit0 已绑定）、device_id 前 8 字节
 ADV_COMPANY_ID = 0xFFFF
@@ -113,6 +117,13 @@ MSG_STATES = ["接收中", "排队中", "正在播放"]
 
 CONTROL_TIMEOUT_S = 2.0
 CONTROL_RETRIES = 3
+
+
+def device_variant(info: dict) -> tuple[str, bool]:
+    """INFO 里的固件版本标记：(variant, mic)。普通固件没有这两个字段，按 ("std", True) 处理。
+    variant == "show" 表示展示版本（支持 SHOW_LIGHT / SHOW_MODE）；mic 为 False 表示展会无麦克风版，
+    长按录音键时挂坠只发 SHOW_RECORD 事件，由上位机用电脑麦克风代录。"""
+    return str(info.get("variant", "std")), bool(info.get("mic", True))
 
 
 def status_name(code: int) -> str:
@@ -235,6 +246,10 @@ def selftest() -> bool:
     checks.append(len(pkts) == 18 and pkts[0][:3] == b"\x03\x00\x00" and pkts[-1][2] == 0xFF)
     header = wav_header(960000)
     checks.append(len(header) == 44 and header[40:44] == struct.pack("<I", 960000))
+    checks.append(device_variant({"fw": "0.2.1"}) == ("std", True))
+    checks.append(device_variant({"fw": "0.2.1-show", "variant": "show", "mic": False}) == ("show", False))
+    checks.append(encode_control(OP_SHOW_LIGHT, 1, 0, 3, 0xFF8800, 2000) == bytes.fromhex(
+        "0255010000000000030000000088ff00d0070000"))
     return all(checks)
 
 
@@ -523,7 +538,11 @@ class Session:
         if ota_info:
             ota_note = (f"，运行槽 {ota_info.get('running')}（上限 {ota_info.get('max_bytes', 0) // 1024}KB"
                         f"{'，待确认新固件' if ota_info.get('pending_verify') else ''}）")
-        print(f"设备信息：固件 {info['fw']}，硬件 {info['hw']}，ID 末四位 {self.device_id[-4:]}{ota_note}")
+        self.variant, self.mic = device_variant(info)
+        kind = {"std": "普通版"}.get(self.variant, f"{self.variant} 版")
+        if self.variant == "show":
+            kind = "展示版（有麦克风）" if self.mic else "展会无麦克风版（录音由电脑代录）"
+        print(f"设备信息：固件 {info['fw']}（{kind}），硬件 {info['hw']}，ID 末四位 {self.device_id[-4:]}{ota_note}")
 
         await self.client.start_notify(EVENT_UUID, self.on_event)
         await self.client.start_notify(AUDIO_UUID, self.on_audio)
@@ -578,6 +597,15 @@ class Session:
             mv = result["arg1"]
             print(f"电池电压：{mv} mV（{status_name(result['status'])}）" if mv or result["status"] == 0
                   else f"电池电压读取：{status_name(result['status'])}")
+        if (self.args.show_light or self.args.show_loop) and self.variant != "show":
+            print("提示：设备不是展示版本，忽略 --show-light / --show-loop")
+        elif self.args.show_light:
+            effect, color, period = self.args.show_light
+            result = await self.request(OP_SHOW_LIGHT, arg0=effect, arg1=color, arg2=period)
+            print(f"展示灯效 {self.args.show_light_text}：{status_name(result['status'])}")
+        if self.args.show_loop and self.variant == "show":
+            result = await self.request(OP_SHOW_MODE, arg0=1 if self.args.show_loop == "on" else 0)
+            print(f"循环播放模式 {self.args.show_loop}：{status_name(result['status'])}")
         if self.args.play_mode:
             result = await self.request(OP_SET_PLAY_MODE, arg0=1 if self.args.play_mode == "on" else 0)
             print(f"设置短按播放 {self.args.play_mode}：{status_name(result['status'])}")
@@ -631,6 +659,12 @@ class Session:
             result = await self.request(OP_ACK_HELLO, object_id=obj)
             if result["status"] != 0:
                 print(f"  确认问候 #{obj} 失败：{status_name(result['status'])}")
+        elif kind == EVT_SHOW_RECORD:
+            # 展示版本：挂坠不采集，由上位机用电脑麦克风代录（这里只打印，录音由 TestBle_W 实现）
+            if arg0 == 1:
+                print(f"[代录 #{obj}] 挂坠按下录音键：开始用电脑麦克风录音……")
+            else:
+                print(f"[代录 #{obj}] 结束：{arg1 / 1000:.1f} 秒{'（满 30 秒）' if arg0 == 2 else ''}")
         elif kind == EVT_RECORD_STARTED:
             print(f"设备开始录音（片段 #{obj}）……")
         elif kind == EVT_RECORD_STOPPED:
@@ -1163,6 +1197,9 @@ def main() -> int:
     parser.add_argument("--battery", action="store_true", help="连接后即时读一次电池电压（READ_BATTERY）")
     parser.add_argument("--factory-sleep", action="store_true",
                         help="恢复出厂并睡眠（装箱用，任一键唤醒）后退出：TEST_MODE 进入，再 arg0=2 退出")
+    parser.add_argument("--show-light", metavar="效果[:RRGGBB[:毫秒]]",
+                        help="展示版本灯效：auto/off/solid/breathe/blink/rainbow，如 breathe:FF8800:2000")
+    parser.add_argument("--show-loop", choices=["on", "off"], help="展示版本循环播放模式")
     parser.add_argument("--play-mode", choices=["on", "off"],
                         help="设置挂坠按键2短按播放开关")
     parser.add_argument("--clear-list", action="store_true",
@@ -1180,6 +1217,18 @@ def main() -> int:
     parser.add_argument("--ota-rollback", action="store_true",
                         help="请求挂坠立即回滚到上一有效 OTA 槽位并重启")
     args = parser.parse_args()
+    args.show_light_text = args.show_light
+    if args.show_light:
+        parts = args.show_light.split(":")
+        try:
+            effect = SHOW_LIGHTS[parts[0]]
+            color = int(parts[1], 16) if len(parts) > 1 else 0xFFFFFF
+            period = int(parts[2]) if len(parts) > 2 else 0
+        except (KeyError, ValueError):
+            parser.error("--show-light 格式：auto/off/solid/breathe/blink/rainbow[:RRGGBB[:毫秒]]")
+        if len(parts) > 3 or color > 0xFFFFFF or (period and not 200 <= period <= 60000):
+            parser.error("--show-light 颜色 000000..FFFFFF，周期 200..60000 毫秒")
+        args.show_light = (effect, color, period)
     if args.rainbow and args.rainbow not in ("on", "off") and not (
             args.rainbow.isdigit() and 500 <= int(args.rainbow) <= 60000):
         parser.error("--rainbow 只能是 on、off 或 500..60000 的毫秒数")

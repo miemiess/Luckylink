@@ -42,6 +42,38 @@ static effect_t s_fault;
 static effect_t s_success;
 static volatile bool s_all_off;
 
+/* 展示版本灯效 */
+#define SHOW_BREATHE_MS         2000
+#define SHOW_BLINK_MS           1000
+static volatile indicators_show_t s_show;
+static volatile uint32_t s_show_rgb;
+static volatile uint32_t s_show_period_ms;
+
+static void show_color(uint32_t now, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    const uint32_t rgb = s_show_rgb;
+    const uint32_t period = s_show_period_ms;
+    uint32_t level = 255;
+    switch (s_show) {
+    case INDICATORS_SHOW_SOLID:
+        break;
+    case INDICATORS_SHOW_BREATHE:
+        level = bsp_color_breath(now, period ? period : SHOW_BREATHE_MS, 0, 4);
+        break;
+    case INDICATORS_SHOW_BLINK:
+        level = bsp_color_blink(now, (period ? period : SHOW_BLINK_MS) / 2) ? 255 : 0;
+        break;
+    case INDICATORS_SHOW_RAINBOW:
+        bsp_color_rainbow(now, period ? period : INDICATORS_RAINBOW_DEFAULT_MS, r, g, b);
+        return;
+    default:
+        return;     /* OFF：全灭 */
+    }
+    *r = (uint8_t)(((rgb >> 16) & 0xFF) * level / 255);
+    *g = (uint8_t)(((rgb >> 8) & 0xFF) * level / 255);
+    *b = (uint8_t)((rgb & 0xFF) * level / 255);
+}
+
 static void effect_start(effect_t *effect)
 {
     effect->start_ms = bsp_time_ms();
@@ -78,6 +110,8 @@ static void indicators_task(void *arg)
             r = (uint8_t)(rgb >> 16);
             g = (uint8_t)(rgb >> 8);
             b = (uint8_t)rgb;
+        } else if (s_show != INDICATORS_SHOW_NONE) {
+            show_color(now, &r, &g, &b);
         } else if (fault_age >= 0) {
             if (bsp_color_blink((uint32_t)fault_age, FAULT_BLINK_MS)) r = 255;
         } else if (s_recording) {
@@ -161,6 +195,13 @@ void indicators_set_pairing(bool on)
 void indicators_all_off(void)
 {
     s_all_off = true;
+}
+
+void indicators_set_show(indicators_show_t effect, uint32_t rgb, uint32_t period_ms)
+{
+    s_show_rgb = rgb;
+    s_show_period_ms = period_ms;
+    s_show = effect;
 }
 
 void indicators_notify_success(void)

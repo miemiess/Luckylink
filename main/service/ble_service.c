@@ -123,16 +123,21 @@ static int info_access(uint16_t conn_handle, uint16_t attr_handle,
     ble_service_get_device_id_hex(id_hex);
     bsp_ota_diag_t ota_diag;
     bsp_ota_get_diag(&ota_diag);
-    char json[512];
+    char variant[64] = "";
+    if (s_info.fw_variant) {
+        snprintf(variant, sizeof(variant), "\"variant\":\"%s\",\"mic\":%s,", s_info.fw_variant,
+                 s_info.mic ? "true" : "false");
+    }
+    char json[576];
     const int len = snprintf(
         json, sizeof(json),
-        "{\"protocol\":%d,\"device_id\":\"%s\",\"fw\":\"%s\",\"hw\":\"%s\","
+        "{\"protocol\":%d,\"device_id\":\"%s\",\"fw\":\"%s\",%s\"hw\":\"%s\","
         "\"audio\":{\"codec\":%d,\"rate\":%d,\"channels\":1,\"bits\":16,\"max_ms\":%d},"
         "\"charging\":\"unknown\",\"rx_audio\":true,"
         "\"inbox\":{\"capacity_bytes\":%lu,\"max_msgs\":%d,\"max_ms\":%d},"
         "\"ota\":{\"service\":\"0x8018\",\"max_bytes\":%lu,\"sector_bytes\":%u,"
         "\"running\":\"%s\",\"pending_verify\":%s,\"can_rollback\":%s}}",
-        LL_PROTOCOL_VERSION, id_hex, s_info.fw_version, s_info.hw_name, LL_AUDIO_CODEC_PCM16,
+        LL_PROTOCOL_VERSION, id_hex, s_info.fw_version, variant, s_info.hw_name, LL_AUDIO_CODEC_PCM16,
         LL_AUDIO_SAMPLE_RATE, LL_AUDIO_MAX_MS, (unsigned long)s_info.inbox_capacity,
         (int)s_info.inbox_max_msgs, LL_AUDIO_MAX_MS, (unsigned long)ota_diag.target_size,
         (unsigned)BSP_OTA_SECTOR_SIZE, ota_diag.running_label,

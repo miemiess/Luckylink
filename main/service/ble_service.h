@@ -43,6 +43,8 @@ typedef struct {
 /* 写入 INFO 特征（JSON）的设备信息；字符串须长期有效（通常是常量） */
 typedef struct {
     const char *fw_version;
+    const char *fw_variant;     /* 固件版本标记，如 "show"；NULL 表示普通固件，INFO 不写该字段 */
+    bool mic;                   /* false：挂坠不用自己的麦克风录音（展会无麦克风版），INFO 写 "mic":false */
     const char *hw_name;
     uint32_t inbox_capacity;    /* 收件箱可用字节数 */
     uint32_t inbox_max_msgs;

@@ -291,6 +291,7 @@ static void controller_task(void *arg)
         app_outbox_pump();
         app_ota_service();
         app_upload_service();
+        app_show_service();
         /* 录音、上传、播放、OTA 刷写期间的电池读数是带载电压，不参与分级，结束后补测（规范第 11 节） */
         battery_set_load(BATTERY_LOAD_AUDIO,
                          g_app.state == LL_STATE_RECORDING || g_app.state == LL_STATE_FINALIZING ||
@@ -411,6 +412,7 @@ esp_err_t app_controller_start(void)
     if (ret != ESP_OK) return ret;
     app_load_play_enabled();
     app_family_load();
+    app_show_load();               /* 展示版本：灯效和循环播放模式 */
 
     /* 2. 电池：采样失败不影响其余功能，电量按“未知”上报 */
     if (battery_init() != ESP_OK) ESP_LOGW(TAG, "battery monitor unavailable");
@@ -455,6 +457,8 @@ esp_err_t app_controller_start(void)
     };
     const ble_service_info_t info = {
         .fw_version = APP_FW_VERSION,
+        .fw_variant = APP_FW_VARIANT,
+        .mic = !APP_SHOW_NO_MIC,
         .hw_name = BOARD_HW_NAME,
         .inbox_capacity = inbox_store_capacity(),
         .inbox_max_msgs = INBOX_MAX_MSGS,

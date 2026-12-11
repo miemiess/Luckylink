@@ -21,6 +21,7 @@ idf_component_register(
          "controller/app_media.c"
          "controller/app_ota.c"
          "controller/app_session.c"
+         "controller/app_show.c"
          "controller/app_test.c"
          "console/debug_console.c"
          "test/hw_test.c"
