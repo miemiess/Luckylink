@@ -38,6 +38,7 @@ class Op(IntEnum):
     READ_BATTERY = 0x54  # 诊断：按需读取电池电压，COMMAND_RESULT.arg1 返回 mV（或 IO_ERROR 时返回超范围读数/0）
     SHOW_LIGHT = 0x55    # 展示版：arg0=灯效(0..5, 0xFF查询), arg1=0xRRGGBB, arg2=周期ms(0默认或200..60000)
     SHOW_MODE = 0x56     # 展示版：arg0=1循环/0普通/0xFF查询
+    SHOW_VOICES = 0x57   # 展示版：内置语音开关 arg0=1开/0关/0xFF查询
     OTA_BEGIN = 0x60
     OTA_COMMIT = 0x61
     OTA_ABORT = 0x62
@@ -51,6 +52,8 @@ MAIN_STATES = ("启动", "空闲", "录音中", "收尾中", "录音待传", "�
 
 SHOW_QUERY = 0xFF
 SHOW_PERIOD_MS = (200, 60000)
+BUILTIN_VOICE_BASE = 0xFFFF0000
+MAX_MSG_ID = BUILTIN_VOICE_BASE - 1
 SHOW_LIGHT_MODES = (
     "恢复默认（AUTO）",
     "全灭（OFF）",
@@ -93,6 +96,21 @@ def parse_device_profile(info) -> DeviceProfile:
 
 def decode_show_light(arg1: int) -> tuple[int, int]:
     return (arg1 >> 24) & 0xFF, arg1 & 0xFFFFFF
+
+
+def decode_show_voices(arg1: int) -> tuple[bool, int, float]:
+    """解析 SHOW_VOICES 的 COMMAND_RESULT.arg1：位0-7开关、位8-15条数、位16-31总时长(0.1s)。"""
+    enabled = bool(arg1 & 0xFF)
+    count = (arg1 >> 8) & 0xFF
+    duration_s = ((arg1 >> 16) & 0xFFFF) / 10.0
+    return enabled, count, duration_s
+
+
+def builtin_voice_index(object_id: int) -> int | None:
+    """object_id >= 0xFFFF0000 为内置语音，返回 1 起序号；否则返回 None。"""
+    if object_id >= BUILTIN_VOICE_BASE:
+        return object_id - BUILTIN_VOICE_BASE + 1
+    return None
 
 
 def decode_show_record(ev) -> tuple[int, int, int]:

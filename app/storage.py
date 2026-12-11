@@ -4,7 +4,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from .protocol import MIN_PCM, MAX_PCM, crc32, parse_device_profile, validate_info
+from .protocol import MAX_MSG_ID, MIN_PCM, MAX_PCM, crc32, parse_device_profile, validate_info
 
 QUEUED, SENDING, SENT, PLAYED, DELETED, FAILED = (
     "排队", "传输中", "在挂坠列表中", "已播放", "已删除", "失败，可续传"
@@ -117,10 +117,14 @@ class Store:
 
     def reserve(self, key, column, minimum=1):
         assert column in ("next_msg_id", "next_app_hello_id")
+        # 下行留言 msg_id 必须避开 >= 0xFFFF0000 的内置语音保留区间
+        limit = MAX_MSG_ID if column == "next_msg_id" else 4294967295
+        if minimum > limit:
+            raise ValueError("留言编号超出允许范围（须小于 0xFFFF0000）")
         with self.db:
             result = self.db.execute(f"""UPDATE device SET {column}=max({column},?)+1
-                WHERE device_id=? AND max({column},?)<=4294967295 RETURNING {column}-1""",
-                (minimum, key, minimum)).fetchone()
+                WHERE device_id=? AND max({column},?)<=? RETURNING {column}-1""",
+                (minimum, key, minimum, limit)).fetchone()
             if result is None:
                 raise ValueError("设备编号不存在或对象编号已用尽")
             return result[0]

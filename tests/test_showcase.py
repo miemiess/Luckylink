@@ -9,8 +9,9 @@ from PySide6.QtWidgets import QApplication
 
 from app import ble
 from app.protocol import (
-    SHOW_QUERY, SHOW_RECORD_LIMIT, SHOW_RECORD_START, SHOW_RECORD_STOP,
-    Kind, Op, control, decode_show_light, decode_show_record, event, parse_device_profile,
+    BUILTIN_VOICE_BASE, MAX_MSG_ID, SHOW_QUERY, SHOW_RECORD_LIMIT, SHOW_RECORD_START,
+    SHOW_RECORD_STOP, Kind, Op, builtin_voice_index, control, decode_show_light,
+    decode_show_record, decode_show_voices, event, parse_device_profile,
 )
 from app.session import Session
 from app.storage import COMPLETE, DELETED, FAILED, SENT, Store
@@ -57,6 +58,15 @@ def test_showcase_protocol_encode_and_decode():
     f_mode_on = control(2, Op.SHOW_MODE, 7, 0, 1)
     assert struct.unpack("<BBHIIII", f_mode_on) == (2, 0x56, 7, 0, 1, 0, 0)
 
+    # SHOW_VOICES 0x57 编码与 COMMAND_RESULT.arg1 解码
+    f_voices_q = control(2, Op.SHOW_VOICES, 8, 0, SHOW_QUERY)
+    assert struct.unpack("<BBHIIII", f_voices_q) == (2, 0x57, 8, 0, 0xFF, 0, 0)
+    arg1 = 1 | (3 << 8) | (28 << 16)  # 开, 3 条, 2.8 秒
+    assert decode_show_voices(arg1) == (True, 3, 2.8)
+    assert builtin_voice_index(BUILTIN_VOICE_BASE) == 1
+    assert builtin_voice_index(BUILTIN_VOICE_BASE + 2) == 3
+    assert builtin_voice_index(MAX_MSG_ID) is None
+
     # SHOW_RECORD 0x94 事件解析（START / STOP / LIMIT）
     for seq, action, ms in ((1, SHOW_RECORD_START, 0), (1, SHOW_RECORD_STOP, 2450), (2, SHOW_RECORD_LIMIT, 30000)):
         raw = struct.pack("<BBBBIIII", 2, Kind.SHOW_RECORD, 0, 0, 10 + seq, seq, action, ms)
@@ -69,7 +79,8 @@ class ShowcaseBoard(Board):
     """模拟展示版固件，支持 SHOW_LIGHT / SHOW_MODE / 模拟 NO_SPACE 与删除腾空间。"""
 
     def __init__(self, variant="show", mic=False, fw="0.2.1-show",
-                 light_mode=3, light_color=0x112233, loop_mode=1):
+                 light_mode=3, light_color=0x112233, loop_mode=1,
+                 voices_on=1, voices_count=3, voices_tenths=28):
         super().__init__()
         self.variant = variant
         self.mic = mic
@@ -77,6 +88,9 @@ class ShowcaseBoard(Board):
         self.light_mode = light_mode
         self.light_color = light_color
         self.loop_mode = loop_mode
+        self.voices_on = voices_on
+        self.voices_count = voices_count
+        self.voices_tenths = voices_tenths
         self.max_remote_msgs = 8
         self.deleted_ids = []
 
@@ -105,6 +119,19 @@ class ShowcaseBoard(Board):
                     return
                 self.loop_mode = a
             self.emit(Kind.RESULT, tx, op, self.loop_mode, 0)
+            return
+        if op == Op.SHOW_VOICES:
+            self.frames.append(frame)
+            if self.variant != "show":
+                self.emit(Kind.RESULT, tx, op, 0, 13)
+                return
+            if a != SHOW_QUERY:
+                if a not in (0, 1):
+                    self.emit(Kind.RESULT, tx, op, 0, 3)
+                    return
+                self.voices_on = a
+            packed = (self.voices_on & 0xFF) | ((self.voices_count & 0xFF) << 8) | ((self.voices_tenths & 0xFFFF) << 16)
+            self.emit(Kind.RESULT, tx, op, packed, 0)
             return
         if op == Op.MSG_BEGIN and len(self.remote) >= self.max_remote_msgs:
             self.frames.append(frame)
@@ -292,9 +319,45 @@ def test_showcase_ui_visibility_and_handshake_query(tmp_path, monkeypatch):
         assert window.show_light_mode.currentData() == 3
         assert window.show_color == 0x00FF88
         assert window.show_loop_chk.isChecked() is True
+        assert window.show_voices_chk.isChecked() is True
+        assert "内置语音 开（3 条，2.8 秒）" in window.show_voices_chk.text()
 
         window.show_light_mode.setCurrentIndex(4)  # BLINK
         wait_until(lambda: boards[0].light_mode == 4)
+        window.show_voices_chk.setChecked(False)
+        wait_until(lambda: boards[0].voices_on == 0 and "内置语音 关（3 条，2.8 秒）" in window.show_voices_chk.text())
     finally:
         window.close()
         worker.close()
+
+
+def test_builtin_voice_playback_events_and_msg_id_limit(tmp_path):
+    """object_id >= 0xFFFF0000 视为内置语音：只记日志不碰本地留言库/不刷列表；msg_id 避开该区间。"""
+    async def scenario():
+        db = Store(tmp_path)
+        db.register(dict(protocol=2, device_id=KEY, fw="0.2.1-show", variant="show", mic=True, rx_audio=True,
+                         inbox={"capacity_bytes": 960000, "max_msgs": 8}), "AA:BB", "LuckyLink-CACA")
+        # msg_id 必须避开 >= 0xFFFF0000
+        assert db.reserve(KEY, "next_msg_id", MAX_MSG_ID) == MAX_MSG_ID
+        with pytest.raises(ValueError):
+            db.reserve(KEY, "next_msg_id", BUILTIN_VOICE_BASE)
+        with pytest.raises(ValueError):
+            db.reserve(KEY, "next_msg_id", 1)  # next_msg_id 已越过 MAX_MSG_ID
+
+        board = ShowcaseBoard(variant="show", mic=True)
+        logs = []
+        s = Session(board, db, KEY, 2, logs.append, lambda *_: None, lambda: None)
+        s.info = {"fw": "0.2.1-show", "variant": "show", "mic": True}
+        await board.subscribe(s.link.notification, s.audio)
+        frames_before = len(board.frames)
+
+        board.emit(Kind.PLAYBACK_STARTED, BUILTIN_VOICE_BASE + 1, 800, 0)
+        board.emit(Kind.PLAYBACK_FINISHED, BUILTIN_VOICE_BASE + 1, 800, 0)
+
+        assert any("播放内置语音 2" in line for line in logs)
+        assert any("播放内置语音 2 结束" in line for line in logs)
+        assert db.rows("SELECT * FROM message WHERE device_id=?", KEY) == []
+        assert len(board.frames) == frames_before  # 未触发 MSG_LIST 刷新
+        db.db.close()
+
+    asyncio.run(scenario())

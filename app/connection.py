@@ -371,6 +371,7 @@ class DeviceConnection:
             proxy_mic=prof.proxy_mic,
             show_light=dict(s.show_light) if s else {"mode": 0, "color": 0, "period": 0},
             show_loop=bool(s.show_loop) if s else False,
+            show_voices=dict(s.show_voices) if s else {"enabled": False, "count": 0, "duration_s": 0.0},
         )
         for table, sort in (("hello", "received_at"), ("clip", "clip_id"),
                             ("message", "msg_id"), ("app_hello", "app_hello_id"),

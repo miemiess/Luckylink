@@ -17,7 +17,7 @@ from .connection import AudioGate, DeviceConnection, describe, format_battery
 from .link import Rejected
 from .protocol import (
     RGB_DEFAULT_MS, RGB_PERIOD_MS, SHOW_PERIOD_MS, Op, decode_show_light,
-    main_state_name, parse_device_profile, status_name,
+    decode_show_voices, main_state_name, parse_device_profile, status_name,
 )
 from .storage import CANCELLED, DELETED, FAILED, QUEUED, SENDING, Store
 
@@ -342,6 +342,13 @@ class Worker(QObject):
                 self.db.execute("UPDATE device SET play_enabled=1 WHERE device_id=?", conn.device_id)
                 await conn.session.cmd(Op.SET_PLAY_MODE, a=1)
             conn.log(f"循环播放模式：{'开启' if conn.session.show_loop else '关闭'}")
+        elif action == "show_voices":
+            key, enabled = args
+            conn = self.require_ready(key)
+            reply = await conn.session.cmd(Op.SHOW_VOICES, 0, int(bool(enabled)))
+            v_on, v_cnt, v_dur = decode_show_voices(reply.b)
+            conn.session.show_voices = {"enabled": v_on, "count": v_cnt, "duration_s": v_dur}
+            conn.log(f"内置语音 {'开' if v_on else '关'}（{v_cnt} 条，{v_dur:.1f} 秒）")
         elif action == "write_default_audio":
             key, paths = args
             conn = self.require_v2(key)

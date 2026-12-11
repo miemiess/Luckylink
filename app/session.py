@@ -10,7 +10,8 @@ from .audio import Recorder
 from .link import Link, Rejected
 from .protocol import (
     MIN_PCM, RATE, SHOW_QUERY, SHOW_RECORD_LIMIT, SHOW_RECORD_START, SHOW_RECORD_STOP,
-    Kind, Op, crc32, decode_show_light, main_state_name, parse_device_profile, status_name, wav_header,
+    Kind, Op, builtin_voice_index, crc32, decode_show_light, decode_show_voices,
+    main_state_name, parse_device_profile, status_name, wav_header,
 )
 from .storage import (
     ABSENT, COMPLETE, DELETED, FAILED, PAUSED, PLAYED, PLAYING, QUEUED, RECEIVING, SENDING, SENT,
@@ -54,6 +55,7 @@ class Session:
         # 展示版状态与电脑代录
         self.show_light = {"mode": 0, "color": 0, "period": 0}
         self.show_loop = False
+        self.show_voices = {"enabled": False, "count": 0, "duration_s": 0.0}
         self._proxy_recorder = None
         self._proxy_seq = None
         self._proxy_task: asyncio.Task | None = None
@@ -174,12 +176,20 @@ class Session:
             self.items = {}
             self.status.update(list_count=e.b, list_version=e.obj, remote_play=e.a)
         elif kind == Kind.PLAYBACK_STARTED:
-            self.db.message_state(self.key, e.obj, PLAYING)
+            voice_idx = builtin_voice_index(e.obj)
             self.status["list_count"] = e.b
-            self.log(f"挂坠开始播放留言 #{e.obj}")
+            if voice_idx is not None:
+                self.log(f"播放内置语音 {voice_idx}")
+            else:
+                self.db.message_state(self.key, e.obj, PLAYING)
+                self.log(f"挂坠开始播放留言 #{e.obj}")
         elif kind == Kind.PLAYBACK_FINISHED:
             reason = ("播完，已从列表删除", "短按停止，保留", "长按录音打断，保留", "播放错误，保留", "被APP删除")
-            if self.show_loop and e.b == 0:
+            voice_idx = builtin_voice_index(e.obj)
+            if voice_idx is not None:
+                v_reason = ("播完", "短按切换", "长按录音打断", "播放错误", "已停止")
+                self.log(f"播放内置语音 {voice_idx} 结束 · {v_reason[e.b] if e.b < len(v_reason) else '未知原因'}")
+            elif self.show_loop and e.b == 0:
                 # 循环模式下播完不删除，等待设备推送最新播放列表为准
                 self.db.message_state(self.key, e.obj, SENT)
                 self.log(f"留言 #{e.obj} 播放结束 · 播完（循环模式保留）")
@@ -372,6 +382,9 @@ class Session:
         self.show_light = {"mode": mode, "color": color, "period": self.show_light.get("period", 0)}
         reply_mode = await self.cmd(Op.SHOW_MODE, a=SHOW_QUERY)
         self.show_loop = bool(reply_mode.b)
+        reply_voices = await self.cmd(Op.SHOW_VOICES, a=SHOW_QUERY)
+        v_on, v_cnt, v_dur = decode_show_voices(reply_voices.b)
+        self.show_voices = {"enabled": v_on, "count": v_cnt, "duration_s": v_dur}
         self.changed()
 
     def _set_main_state(self, code):

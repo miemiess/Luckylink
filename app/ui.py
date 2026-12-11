@@ -494,6 +494,10 @@ class Window(QMainWindow):
         self.show_loop_chk.toggled.connect(self._send_show_mode)
         md_row.addWidget(self.show_loop_chk, 1)
         self.write_default_btn = button("写入默认音频…", self.write_default_audio, md_row, primary=True)
+        vc_row = hbox(mode_col, 12)
+        self.show_voices_chk = QCheckBox("内置语音 关（0 条，0.0 秒）")
+        self.show_voices_chk.toggled.connect(self._send_show_voices)
+        vc_row.addWidget(self.show_voices_chk, 1)
         show_lay.addWidget(mode_card)
         show_lay.addStretch(1)
 
@@ -849,7 +853,9 @@ class Window(QMainWindow):
             self.tabs.setCurrentIndex(0)
         if is_show:
             sl = snap.get("show_light") or {}
-            with QSignalBlocker(self.show_light_mode), QSignalBlocker(self.show_period), QSignalBlocker(self.show_loop_chk):
+            sv = snap.get("show_voices") or {}
+            with (QSignalBlocker(self.show_light_mode), QSignalBlocker(self.show_period),
+                  QSignalBlocker(self.show_loop_chk), QSignalBlocker(self.show_voices_chk)):
                 idx = self.show_light_mode.findData(sl.get("mode", 0))
                 if idx >= 0:
                     self.show_light_mode.setCurrentIndex(idx)
@@ -857,6 +863,11 @@ class Window(QMainWindow):
                 self._refresh_show_color_btn()
                 self.show_period.setValue(sl.get("period", 0))
                 self.show_loop_chk.setChecked(bool(snap.get("show_loop")))
+                v_on = bool(sv.get("enabled"))
+                v_cnt = sv.get("count", 0)
+                v_dur = sv.get("duration_s", 0.0)
+                self.show_voices_chk.setChecked(v_on)
+                self.show_voices_chk.setText(f"内置语音 {'开' if v_on else '关'}（{v_cnt} 条，{v_dur:.1f} 秒）")
         self.enable_actions()
 
     def enable_actions(self):
@@ -885,6 +896,7 @@ class Window(QMainWindow):
         self.show_color_btn.setEnabled(show_ready and self.show_light_mode.currentData() != 5)
         self.show_period.setEnabled(show_ready)
         self.show_loop_chk.setEnabled(show_ready)
+        self.show_voices_chk.setEnabled(show_ready)
         self.write_default_btn.setEnabled(bool(s.get("is_showcase") and v2))
         self.record.setEnabled(v2 or self.recording_now)
         self.refresh.setEnabled(v2 and ready)
@@ -1043,6 +1055,11 @@ class Window(QMainWindow):
         if not (self.snap.get("is_showcase") and self.snap.get("ready")):
             return
         self.call("show_mode", self.current_key, bool(checked))
+
+    def _send_show_voices(self, checked):
+        if not (self.snap.get("is_showcase") and self.snap.get("ready")):
+            return
+        self.call("show_voices", self.current_key, bool(checked))
 
     def write_default_audio(self):
         base = Path.cwd() / "send"
