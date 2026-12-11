@@ -2,10 +2,9 @@
  * 指示灯：红色录音灯和中央 RGB 灯的唯一写入者（开发规范 5.6）。
  *
  * 效果与优先级（由高到低）：
+ *     准备睡眠       全灭（indicators_all_off），盖过下面全部效果
  *   0 RGB 测试       彩虹色循环（APP 的 RGB_TEST 命令或调试命令打开），盖过下面全部效果
  *     生产测试模式   只显示测试指定的颜色，盖过下面全部业务效果
- *     静默待松开     两键按满 5 秒后红色常亮，直到松开（进入静默）或按满 8 秒（恢复出厂）
- *     静默模式       熄灭，盖过下面全部业务效果
  *   1 故障/拒绝      RGB 红色闪烁 3 次
  *   2 录音           红色小灯（录音灯）常亮，RGB 熄灭
  *   3 播放留言       RGB 白色常亮
@@ -36,8 +35,8 @@ void indicators_set_unplayed(bool on);
 void indicators_set_low_battery(bool on);
 void indicators_set_connected(bool on);
 void indicators_set_pairing(bool on);
-void indicators_set_quiet(bool on);
-void indicators_set_quiet_armed(bool on);
+/* 睡前调用：此后 RGB 一直全灭（优先于全部灯效，含彩虹和测试灯），不可撤销，直到重启 */
+void indicators_all_off(void);
 
 /* 问候被 APP 确认、录音交付给 APP 时调用：绿色亮 0.3 秒 */
 void indicators_notify_success(void);

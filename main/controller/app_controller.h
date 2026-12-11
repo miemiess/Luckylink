@@ -53,11 +53,11 @@ esp_err_t app_controller_start(void);
 /* 读取状态快照，可在任意任务调用 */
 void app_controller_get_snapshot(app_snapshot_t *out);
 
-/* 恢复出厂：清空问候、录音、留言和绑定，然后重启（调试命令 reset）。与两键按住 8 秒相同 */
+/* 恢复出厂：清空问候、录音、留言和绑定，然后重启（调试命令 reset） */
 void app_controller_factory_reset(void);
 
-/* 恢复出厂并睡眠（出货指令：串口 ship、BLE TEST_MODE arg0=2）：清空后深睡，任一按键唤醒；
- * 唤醒后响提示音并开放配对。挂坠只通过这条指令进入睡眠 */
+/* 恢复出厂并睡眠（BLE TEST_MODE arg0=2、调试命令 ship）：清空后深睡，任一按键唤醒；
+ * 唤醒后响提示音并开放配对。与两键按住 8 秒相同 */
 void app_controller_factory_reset_sleep(void);
 
 /* 调试用：在收件箱里生成一条 duration_ms 长的测试提示音留言（不经过 BLE） */

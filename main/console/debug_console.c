@@ -69,16 +69,6 @@ static int cmd_factory(int argc, char **argv)
     return 0;
 }
 
-static int cmd_quiet(int argc, char **argv)
-{
-    if (!APP_QUIET_MODE_ENABLED) {
-        ESP_LOGW(TAG, "quiet mode is disabled (APP_QUIET_MODE_ENABLED = 0)");
-        return 1;
-    }
-    hold(BUTTON_HELLO | BUTTON_VOICE, APP_BTN_QUIET_MS + 500);
-    return 0;
-}
-
 static int cmd_tone(int argc, char **argv)
 {
     const long ms = arg_number(argc, argv, 2000);
@@ -219,8 +209,7 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"rec", "rec <ms>: hold key2 to record ms", cmd_rec},
     {"press", "press key2 (no release)", cmd_press},
     {"release", "release key2", cmd_release},
-    {"factory", "hold both keys 8 s (factory reset)", cmd_factory},
-    {"quiet", "hold both keys 5.5 s (quiet mode, if enabled)", cmd_quiet},
+    {"factory", "hold both keys 8 s (factory reset, then deep sleep)", cmd_factory},
     {"tone", "tone [ms]: add a test tone message", cmd_tone},
     {"fh", "fh <s>: fast-forward family hello timer", cmd_fh},
     {"inbox", "print the playlist", cmd_inbox},
@@ -230,7 +219,7 @@ static const esp32s3_console_cmd_t s_commands[] = {
     {"ota", "ota [confirm | rollback]: OTA partition & rollback status", cmd_ota},
     {"rainbow", "rainbow [ms] | rainbow off: RGB test", cmd_rainbow},
     {"reset", "factory reset now, then restart", cmd_reset},
-    {"ship", "factory reset, then sleep until a key press (shipping)", cmd_ship},
+    {"ship", "factory reset, then sleep until a key press (same as both keys 8 s)", cmd_ship},
 };
 
 void debug_console_start(void)

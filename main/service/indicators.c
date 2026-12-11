@@ -40,8 +40,7 @@ typedef struct {
 
 static effect_t s_fault;
 static effect_t s_success;
-static volatile bool s_quiet;
-static volatile bool s_quiet_armed;
+static volatile bool s_all_off;
 
 static void effect_start(effect_t *effect)
 {
@@ -70,17 +69,15 @@ static void indicators_task(void *arg)
 
         const int fault_age = effect_age(&s_fault, now, 2 * FAULT_BLINK_MS * FAULT_BLINK_COUNT);
         const bool success = effect_age(&s_success, now, SUCCESS_MS) >= 0;
-        if (s_rainbow) {
+        if (s_all_off) {
+            /* 准备睡眠：RGB 全灭（WS2812 会保持最后的颜色，必须刷一次全灭） */
+        } else if (s_rainbow) {
             bsp_color_rainbow(now, s_rainbow_period_ms, &r, &g, &b);
         } else if (s_test) {
             const uint32_t rgb = s_test_rgb;
             r = (uint8_t)(rgb >> 16);
             g = (uint8_t)(rgb >> 8);
             b = (uint8_t)rgb;
-        } else if (s_quiet_armed) {
-            r = 255;    /* 两键已按满 5 秒：红色常亮，此时松开进入静默模式 */
-        } else if (s_quiet) {
-            /* 静默模式：RGB 熄灭 */
         } else if (fault_age >= 0) {
             if (bsp_color_blink((uint32_t)fault_age, FAULT_BLINK_MS)) r = 255;
         } else if (s_recording) {
@@ -161,14 +158,9 @@ void indicators_set_pairing(bool on)
     s_pairing = on;
 }
 
-void indicators_set_quiet(bool on)
+void indicators_all_off(void)
 {
-    s_quiet = on;
-}
-
-void indicators_set_quiet_armed(bool on)
-{
-    s_quiet_armed = on;
+    s_all_off = true;
 }
 
 void indicators_notify_success(void)

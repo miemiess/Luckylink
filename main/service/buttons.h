@@ -7,9 +7,7 @@
  *      600 ms 内松开 -> VOICE_SHORT（短按，播放）
  *      按住达到 600 ms -> VOICE_LONG（长按，开始录音），之后松开 -> VOICE_RELEASE
  *  - 组合键：两个键同时按住，按键1的 HELLO 取消；按键2还没判定为长按时它的功能也取消。
- *    持续 5 秒产生一次 QUIET_ARMED，之后在 8 秒前松开产生 QUIET（静默模式；正在录音时
- *    控制器忽略这两个事件）；持续 8 秒产生一次 FACTORY_RESET，之后松开什么都不做；
- *    不到 5 秒就松开则什么都不做；
+ *    持续 8 秒产生一次 FACTORY_RESET（恢复出厂并深睡），不到 8 秒就松开什么都不做；
  *  - 按键2长按录音中再按按键1：同样进入组合键（按键1不发 HELLO）。提前松开时录音照常继续，
  *    按键2松开照常发 VOICE_RELEASE；满 8 秒则恢复出厂，正在录的片段由控制器作废；
  *  - 上电时已经按住的键不产生任何事件，必须先松开再按。
@@ -32,8 +30,6 @@ typedef enum {
     BUTTON_EVT_VOICE_LONG,
     BUTTON_EVT_VOICE_RELEASE,
     BUTTON_EVT_FACTORY_RESET,
-    BUTTON_EVT_QUIET_ARMED,
-    BUTTON_EVT_QUIET,
 } button_event_t;
 
 /* time_us：事件发生的时刻（esp_timer 时间）。按下/松开为电平开始变化的时刻，

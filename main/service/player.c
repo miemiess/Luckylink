@@ -28,7 +28,7 @@
 typedef enum {
     SOUND_NONE = 0,     /* 播放收件箱里的留言 */
     SOUND_DING,         /* “叮”：列表为空、短按播放关闭 */
-    SOUND_WAKE,         /* “叮咚”（上行）：从睡眠或静默唤醒 */
+    SOUND_WAKE,         /* “叮咚”（上行）：从深度睡眠被按键唤醒 */
 } builtin_sound_t;
 
 typedef struct {

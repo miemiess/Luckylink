@@ -39,6 +39,6 @@ bool player_active(void);
  * 正在播放时忽略。之后调用 player_play() 前要先 player_stop() */
 void player_ding(void);
 
-/* 播放内置的唤醒提示音“叮咚”（两个上行的音，约 0.65 秒），从睡眠或静默被按键唤醒时使用。
+/* 播放内置的唤醒提示音“叮咚”（两个上行的音，约 0.65 秒），从深度睡眠被按键唤醒时使用。
  * 不阻塞、不回调；正在播放时忽略 */
 void player_wake_chime(void);

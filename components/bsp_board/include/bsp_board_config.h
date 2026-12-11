@@ -14,7 +14,7 @@
 
 /* ---------------- 板子的能力 ---------------- */
 #define BOARD_HW_NAME                   "luckylink-pcb-v1"     /* 写入 INFO 特征 */
-#define BOARD_DEBUG_CONSOLE             1       /* Type-C（USB Serial/JTAG）调试命令；出货保留（ship、uid 要用） */
+#define BOARD_DEBUG_CONSOLE             0       /* Type-C（USB Serial/JTAG）调试命令：出货关闭（2026-12-11）；联调时改 1 */
 #define BOARD_FLASH_MIN_BYTES           (4 * 1024 * 1024)       /* 分区表按 4MB 布局 */
 #define BOARD_OTA_MIN_APP_BYTES         (1024 * 1024)           /* 双 OTA 应用槽各 1MB */
 
@@ -30,8 +30,8 @@
 
 /* ---------------- 深度睡眠唤醒 ----------------
  * 两个按键都在 RTC GPIO 上，用 EXT1 任一为低唤醒（bsp_board_deep_sleep）。BOOT（GPIO0）不是产品按键，不用于唤醒。
- * 只有“恢复出厂并睡眠”指令会让挂坠深睡（2026-12-11，见 main/app_config.h 的 APP_QUIET_MODE_ENABLED 说明）；
- * 未绑定、配对窗口到期、两键 8 秒恢复出厂都不睡眠。唤醒后芯片重新启动：未绑定，直接开放配对 */
+ * 只有恢复出厂会让挂坠深睡（两键 8 秒、BLE TEST_MODE arg0=2，见 main/app_config.h）；
+ * 未绑定、配对窗口到期都不睡眠。唤醒后芯片重新启动：未绑定，直接开放配对 */
 #define BOARD_WAKE_PIN_MASK             ((1ULL << BOARD_PIN_BTN_HELLO) | (1ULL << BOARD_PIN_BTN_VOICE))
 
 /* ---------------- 浅睡低功耗（规范第 11 节）----------------
