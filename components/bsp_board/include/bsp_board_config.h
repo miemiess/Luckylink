@@ -14,7 +14,7 @@
 
 /* ---------------- 板子的能力 ---------------- */
 #define BOARD_HW_NAME                   "luckylink-pcb-v1"     /* 写入 INFO 特征 */
-#define BOARD_DEBUG_CONSOLE             1       /* Type-C（USB Serial/JTAG）调试命令；量产前改 0 */
+#define BOARD_DEBUG_CONSOLE             1       /* Type-C（USB Serial/JTAG）调试命令；出货保留（ship、uid 要用） */
 #define BOARD_FLASH_MIN_BYTES           (4 * 1024 * 1024)       /* 分区表按 4MB 布局 */
 #define BOARD_OTA_MIN_APP_BYTES         (1024 * 1024)           /* 双 OTA 应用槽各 1MB */
 
